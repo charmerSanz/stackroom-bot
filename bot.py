@@ -1,0 +1,350 @@
+from __future__ import annotations
+
+import logging
+import os
+import re
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+from dotenv import load_dotenv
+
+load_dotenv()
+TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
+GUILD_ID = int(os.getenv("GUILD_ID", "0"))
+DB_PATH = os.getenv("DATABASE_PATH", "stackroom.sqlite3")
+
+CATEGORY = "PROJECTS"
+SUBMISSION_CHANNEL = "project-submission"
+SHOWCASE_CHANNEL = "project-showcase"
+REVIEWER_ROLE = "Project Reviewer"
+CONTRIBUTOR_ROLE = "Project Contributor"
+DARK = discord.Color.from_rgb(24, 24, 27)
+FOOTER = "cps's pet"
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+log = logging.getLogger("stackroom")
+
+
+def db():
+    return sqlite3.connect(DB_PATH)
+
+
+def init_db():
+    with db() as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS settings (
+            guild_id INTEGER PRIMARY KEY, submission_id INTEGER NOT NULL,
+            showcase_id INTEGER NOT NULL, reviewer_id INTEGER NOT NULL,
+            contributor_id INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS submissions (
+            id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            url TEXT NOT NULL, repo TEXT NOT NULL, status TEXT NOT NULL,
+            review_channel_id INTEGER NOT NULL, review_message_id INTEGER,
+            showcase_channel_id INTEGER NOT NULL, reviewer_id INTEGER,
+            created_at TEXT NOT NULL)""")
+        con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS active_submission
+            ON submissions(guild_id, user_id, url)
+            WHERE status IN ('pending', 'processing', 'accepted')""")
+
+
+def settings(guild_id):
+    with db() as con:
+        row = con.execute("SELECT * FROM settings WHERE guild_id=?", (guild_id,)).fetchone()
+    if not row:
+        return None
+    return dict(zip(("guild_id", "submission_id", "showcase_id", "reviewer_id", "contributor_id"), row))
+
+
+def get_submission(submission_id):
+    with db() as con:
+        row = con.execute("SELECT * FROM submissions WHERE id=?", (submission_id,)).fetchone()
+    if not row:
+        return None
+    return dict(zip(("id", "guild_id", "user_id", "url", "repo", "status",
+                     "review_channel_id", "review_message_id", "showcase_channel_id",
+                     "reviewer_id", "created_at"), row))
+
+
+def pending():
+    with db() as con:
+        rows = con.execute("SELECT id, review_message_id FROM submissions WHERE status='pending' AND review_message_id IS NOT NULL").fetchall()
+    return rows
+
+
+def parse_repo_url(raw):
+    value = raw.strip()
+    if not value or len(value) > 500 or re.search(r"\s", value):
+        return None
+    try:
+        p = urlsplit(value)
+        if p.scheme.lower() != "https" or not p.hostname or p.username or p.password or p.query or p.fragment or p.port not in (None, 443):
+            return None
+    except ValueError:
+        return None
+    parts = [x for x in p.path.split("/") if x]
+    if len(parts) < 2:
+        return None
+    repo = parts[-1][:-4] if parts[-1].endswith(".git") else parts[-1]
+    if not repo or repo in {".", ".."}:
+        return None
+    return urlunsplit(("https", p.hostname.lower(), "/" + "/".join(parts), "", "")), repo[:100]
+
+
+def footer(embed):
+    embed.set_footer(text=FOOTER)
+    return embed
+
+
+def review_embed(row):
+    embed = discord.Embed(
+        title="Project submission",
+        description=f"**[{discord.utils.escape_markdown(row['repo'])}]({row['url']})**",
+        color=DARK,
+        timestamp=datetime.fromisoformat(row["created_at"]),
+    )
+    embed.add_field(name="Submitted by", value=f"<@{row['user_id']}>", inline=True)
+    embed.add_field(name="Status", value=row["status"].title(), inline=True)
+    if row.get("reviewer_id"):
+        embed.add_field(name="Reviewed by", value=f"<@{row['reviewer_id']}>", inline=True)
+    return footer(embed)
+
+
+def showcase_embed(row, reviewer_id):
+    embed = discord.Embed(
+        title=discord.utils.escape_markdown(row["repo"])[:256],
+        url=row["url"],
+        description=f"[Open repository]({row['url']})",
+        color=DARK,
+        timestamp=datetime.fromisoformat(row["created_at"]),
+    )
+    embed.add_field(name="Submitted by", value=f"<@{row['user_id']}>", inline=True)
+    embed.add_field(name="Reviewed by", value=f"<@{reviewer_id}>", inline=True)
+    return footer(embed)
+
+
+def can_review(member, config):
+    perms = member.guild_permissions
+    return perms.administrator or perms.manage_guild or perms.manage_messages or any(
+        role.id == config["reviewer_id"] for role in member.roles
+    )
+
+
+class ReviewView(discord.ui.View):
+    def __init__(self, bot, submission_id):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.submission_id = submission_id
+        for label, action in (("Accept", "accept"), ("Reject", "reject")):
+            button = discord.ui.Button(
+                label=label, style=discord.ButtonStyle.secondary,
+                custom_id=f"stackroom:{action}:{submission_id}"
+            )
+            button.callback = self.accept if action == "accept" else self.reject
+            self.add_item(button)
+
+    async def accept(self, interaction):
+        await self.review(interaction, True)
+
+    async def reject(self, interaction):
+        await self.review(interaction, False)
+
+    async def review(self, interaction, accept):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            return await interaction.response.send_message("Use this in the server.", ephemeral=True)
+        config = settings(interaction.guild.id)
+        if not config or not can_review(interaction.user, config):
+            return await interaction.response.send_message("You can't review submissions.", ephemeral=True)
+        row = get_submission(self.submission_id)
+        if not row or row["status"] != "pending":
+            return await interaction.response.send_message("This submission was already reviewed.", ephemeral=True)
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if accept:
+            with db() as con:
+                cur = con.execute("UPDATE submissions SET status='processing' WHERE id=? AND status='pending'", (self.submission_id,))
+                if cur.rowcount != 1:
+                    return await interaction.followup.send("Already reviewed.", ephemeral=True)
+            try:
+                channel = interaction.guild.get_channel(row["showcase_channel_id"]) or await interaction.guild.fetch_channel(row["showcase_channel_id"])
+                if not isinstance(channel, discord.TextChannel):
+                    raise RuntimeError("Showcase channel is unavailable.")
+                post = await channel.send(
+                    embed=showcase_embed(row, interaction.user.id),
+                    allowed_mentions=discord.AllowedMentions.none()
+                )
+                with db() as con:
+                    con.execute("UPDATE submissions SET status='accepted', reviewer_id=? WHERE id=?", (interaction.user.id, self.submission_id))
+                role = interaction.guild.get_role(config["contributor_id"])
+                member = interaction.guild.get_member(row["user_id"])
+                if role and member:
+                    try:
+                        await member.add_roles(role, reason="Project accepted in Stackroom")
+                    except discord.HTTPException:
+                        log.exception("Could not assign contributor role")
+                updated = get_submission(self.submission_id)
+                if interaction.message:
+                    await interaction.message.edit(embed=review_embed(updated), view=None)
+                await interaction.followup.send(f"Accepted. Posted in <#{channel.id}>.", ephemeral=True)
+            except Exception:
+                with db() as con:
+                    con.execute("UPDATE submissions SET status='pending' WHERE id=? AND status='processing'", (self.submission_id,))
+                log.exception("Could not publish submission")
+                await interaction.followup.send("Couldn't publish this project. It is still pending.", ephemeral=True)
+        else:
+            with db() as con:
+                cur = con.execute("UPDATE submissions SET status='rejected', reviewer_id=? WHERE id=? AND status='pending'", (interaction.user.id, self.submission_id))
+                if cur.rowcount != 1:
+                    return await interaction.followup.send("Already reviewed.", ephemeral=True)
+            updated = get_submission(self.submission_id)
+            if interaction.message:
+                await interaction.message.edit(embed=review_embed(updated), view=None)
+            await interaction.followup.send("Rejected.", ephemeral=True)
+
+
+class StackroomBot(commands.Bot):
+    def __init__(self):
+        super().__init__(command_prefix="!", intents=discord.Intents.default())
+
+    async def setup_hook(self):
+        init_db()
+        for submission_id, message_id in pending():
+            self.add_view(ReviewView(self, submission_id), message_id=message_id)
+        if GUILD_ID:
+            guild = discord.Object(id=GUILD_ID)
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+        else:
+            await self.tree.sync()
+
+
+bot = StackroomBot()
+
+
+async def get_or_create_role(guild, name, color):
+    role = discord.utils.get(guild.roles, name=name)
+    return role or await guild.create_role(name=name, colour=color, hoist=False, mentionable=False, reason="Stackroom setup")
+
+
+async def get_or_create_category(guild):
+    return discord.utils.get(guild.categories, name=CATEGORY) or await guild.create_category(CATEGORY, reason="Stackroom setup")
+
+
+async def get_or_create_channel(guild, category, name, overwrites, topic):
+    channel = discord.utils.get(guild.text_channels, name=name)
+    if channel:
+        await channel.edit(category=category, overwrites=overwrites, topic=topic, reason="Stackroom setup")
+        return channel
+    return await guild.create_text_channel(name, category=category, overwrites=overwrites, topic=topic, reason="Stackroom setup")
+
+
+@bot.tree.command(name="help", description="Show Stackroom bot commands.")
+async def help_command(interaction: discord.Interaction):
+    embed = discord.Embed(title="Stackroom | Help", description="Project submissions and reviews.", color=DARK)
+    embed.add_field(name="/submit", value="Submit a Git repository for review.", inline=False)
+    embed.add_field(name="/setup", value="Create or repair project channels and roles. Admin only.", inline=False)
+    embed.add_field(name="/help", value="Show this command list.", inline=False)
+    await interaction.response.send_message(embed=footer(embed), ephemeral=True)
+
+
+@bot.tree.command(name="setup", description="Create or repair Stackroom project channels and roles.")
+async def setup(interaction: discord.Interaction):
+    if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("Admins only.", ephemeral=True)
+    guild = interaction.guild
+    me = guild.me
+    if not me or not me.guild_permissions.manage_channels or not me.guild_permissions.manage_roles:
+        return await interaction.response.send_message("I need Manage Channels and Manage Roles.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        reviewer = await get_or_create_role(guild, REVIEWER_ROLE, discord.Colour.from_rgb(112, 126, 146))
+        contributor = await get_or_create_role(guild, CONTRIBUTOR_ROLE, discord.Colour.from_rgb(145, 163, 185))
+        if me.top_role <= reviewer or me.top_role <= contributor:
+            raise RuntimeError("Move my highest role above the Stackroom roles, then run /setup again.")
+        category = await get_or_create_category(guild)
+        review_overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            reviewer: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, embed_links=True),
+            me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, embed_links=True),
+        }
+        showcase_overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=True, send_messages=False, read_message_history=True, add_reactions=False),
+            reviewer: discord.PermissionOverwrite(view_channel=True, send_messages=False, read_message_history=True),
+            contributor: discord.PermissionOverwrite(view_channel=True, send_messages=False, read_message_history=True),
+            me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, embed_links=True),
+        }
+        review_channel = await get_or_create_channel(guild, category, SUBMISSION_CHANNEL, review_overwrites, "Private project review queue.")
+        showcase_channel = await get_or_create_channel(guild, category, SHOWCASE_CHANNEL, showcase_overwrites, "Approved community projects.")
+        with db() as con:
+            con.execute("""INSERT INTO settings VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET submission_id=excluded.submission_id,
+                showcase_id=excluded.showcase_id, reviewer_id=excluded.reviewer_id,
+                contributor_id=excluded.contributor_id""",
+                (guild.id, review_channel.id, showcase_channel.id, reviewer.id, contributor.id))
+        embed = discord.Embed(title="Setup complete", description="Project review is ready.", color=DARK)
+        embed.add_field(name="Review queue", value=review_channel.mention, inline=True)
+        embed.add_field(name="Showcase", value=showcase_channel.mention, inline=True)
+        embed.add_field(name="Reviewer role", value=reviewer.mention, inline=True)
+        embed.add_field(name="Contributor role", value=contributor.mention, inline=True)
+        await interaction.followup.send(embed=footer(embed), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    except Exception as exc:
+        log.exception("Setup failed")
+        await interaction.followup.send(f"Setup couldn't finish: {str(exc)[:700]}", ephemeral=True)
+
+
+@bot.tree.command(name="submit", description="Submit a Git repository for review.")
+@app_commands.describe(git_url="HTTPS link to your Git repository")
+async def submit(interaction: discord.Interaction, git_url: str):
+    if not interaction.guild:
+        return await interaction.response.send_message("Use this command in the server.", ephemeral=True)
+    config = settings(interaction.guild.id)
+    if not config:
+        return await interaction.response.send_message("Run /setup first.", ephemeral=True)
+    parsed = parse_repo_url(git_url)
+    if not parsed:
+        return await interaction.response.send_message("Send a valid HTTPS Git repository URL.", ephemeral=True)
+    url, repo = parsed
+    with db() as con:
+        exists = con.execute("SELECT status FROM submissions WHERE guild_id=? AND user_id=? AND url=? AND status IN ('pending','processing','accepted')",
+                             (interaction.guild.id, interaction.user.id, url)).fetchone()
+    if exists:
+        message = "This repository is already accepted." if exists[0] == "accepted" else "This repository is already in review."
+        return await interaction.response.send_message(message, ephemeral=True)
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    submission_id = uuid.uuid4().hex
+    created = datetime.now(timezone.utc).isoformat()
+    with db() as con:
+        con.execute("""INSERT INTO submissions VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, ?, NULL, ?)""",
+                    (submission_id, interaction.guild.id, interaction.user.id, url, repo,
+                     config["submission_id"], config["showcase_id"], created))
+    row = get_submission(submission_id)
+    try:
+        channel = interaction.guild.get_channel(config["submission_id"]) or await interaction.guild.fetch_channel(config["submission_id"])
+        if not isinstance(channel, discord.TextChannel):
+            raise RuntimeError("Review channel unavailable.")
+        view = ReviewView(bot, submission_id)
+        message = await channel.send(embed=review_embed(row), view=view, allowed_mentions=discord.AllowedMentions.none())
+        with db() as con:
+            con.execute("UPDATE submissions SET review_message_id=? WHERE id=?", (message.id, submission_id))
+        bot.add_view(view, message_id=message.id)
+        await interaction.followup.send("Submitted for review.", ephemeral=True)
+    except Exception:
+        with db() as con:
+            con.execute("DELETE FROM submissions WHERE id=?", (submission_id,))
+        log.exception("Submission failed")
+        await interaction.followup.send("Submission failed. Contact a moderator.", ephemeral=True)
+
+
+@bot.event
+async def on_ready():
+    log.info("Logged in as %s", bot.user)
+
+
+if __name__ == "__main__":
+    if not TOKEN:
+        raise SystemExit("DISCORD_TOKEN is missing. Add it to .env.")
+    bot.run(TOKEN)
