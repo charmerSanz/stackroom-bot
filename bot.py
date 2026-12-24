@@ -40,14 +40,14 @@ def init_db():
             guild_id INTEGER PRIMARY KEY, submission_id INTEGER NOT NULL,
             showcase_id INTEGER NOT NULL, reviewer_id INTEGER NOT NULL,
             contributor_id INTEGER NOT NULL)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS submissions (
+        con.execute("""CREATE TABLE IF NOT EXISTS project_submissions (
             id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
             url TEXT NOT NULL, repo TEXT NOT NULL, status TEXT NOT NULL,
             review_channel_id INTEGER NOT NULL, review_message_id INTEGER,
             showcase_channel_id INTEGER NOT NULL, reviewer_id INTEGER,
             created_at TEXT NOT NULL)""")
-        con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS active_submission
-            ON submissions(guild_id, user_id, url)
+        con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS active_project_submission
+            ON project_submissions(guild_id, user_id, url)
             WHERE status IN ('pending', 'processing', 'accepted')""")
 
 
@@ -61,7 +61,7 @@ def settings(guild_id):
 
 def get_submission(submission_id):
     with db() as con:
-        row = con.execute("SELECT * FROM submissions WHERE id=?", (submission_id,)).fetchone()
+        row = con.execute("SELECT * FROM project_submissions WHERE id=?", (submission_id,)).fetchone()
     if not row:
         return None
     return dict(zip(("id", "guild_id", "user_id", "url", "repo", "status",
@@ -71,7 +71,7 @@ def get_submission(submission_id):
 
 def pending():
     with db() as con:
-        rows = con.execute("SELECT id, review_message_id FROM submissions WHERE status='pending' AND review_message_id IS NOT NULL").fetchall()
+        rows = con.execute("SELECT id, review_message_id FROM project_submissions WHERE status='pending' AND review_message_id IS NOT NULL").fetchall()
     return rows
 
 
@@ -157,7 +157,7 @@ class ReviewView(discord.ui.View):
             return await interaction.response.send_message("Use this in the server.", ephemeral=True)
         config = settings(interaction.guild.id)
         if not config or not can_review(interaction.user, config):
-            return await interaction.response.send_message("You can't review submissions.", ephemeral=True)
+            return await interaction.response.send_message("You can't review project_submissions.", ephemeral=True)
         row = get_submission(self.submission_id)
         if not row or row["status"] != "pending":
             return await interaction.response.send_message("This submission was already reviewed.", ephemeral=True)
@@ -165,7 +165,7 @@ class ReviewView(discord.ui.View):
         await interaction.response.defer(ephemeral=True, thinking=True)
         if accept:
             with db() as con:
-                cur = con.execute("UPDATE submissions SET status='processing' WHERE id=? AND status='pending'", (self.submission_id,))
+                cur = con.execute("UPDATE project_submissions SET status='processing' WHERE id=? AND status='pending'", (self.submission_id,))
                 if cur.rowcount != 1:
                     return await interaction.followup.send("Already reviewed.", ephemeral=True)
             try:
@@ -177,7 +177,7 @@ class ReviewView(discord.ui.View):
                     allowed_mentions=discord.AllowedMentions.none()
                 )
                 with db() as con:
-                    con.execute("UPDATE submissions SET status='accepted', reviewer_id=? WHERE id=?", (interaction.user.id, self.submission_id))
+                    con.execute("UPDATE project_submissions SET status='accepted', reviewer_id=? WHERE id=?", (interaction.user.id, self.submission_id))
                 role = interaction.guild.get_role(config["contributor_id"])
                 member = interaction.guild.get_member(row["user_id"])
                 if role and member:
@@ -191,12 +191,12 @@ class ReviewView(discord.ui.View):
                 await interaction.followup.send(f"Accepted. Posted in <#{channel.id}>.", ephemeral=True)
             except Exception:
                 with db() as con:
-                    con.execute("UPDATE submissions SET status='pending' WHERE id=? AND status='processing'", (self.submission_id,))
+                    con.execute("UPDATE project_submissions SET status='pending' WHERE id=? AND status='processing'", (self.submission_id,))
                 log.exception("Could not publish submission")
                 await interaction.followup.send("Couldn't publish this project. It is still pending.", ephemeral=True)
         else:
             with db() as con:
-                cur = con.execute("UPDATE submissions SET status='rejected', reviewer_id=? WHERE id=? AND status='pending'", (interaction.user.id, self.submission_id))
+                cur = con.execute("UPDATE project_submissions SET status='rejected', reviewer_id=? WHERE id=? AND status='pending'", (interaction.user.id, self.submission_id))
                 if cur.rowcount != 1:
                     return await interaction.followup.send("Already reviewed.", ephemeral=True)
             updated = get_submission(self.submission_id)
@@ -243,7 +243,7 @@ async def get_or_create_channel(guild, category, name, overwrites, topic):
 
 @bot.tree.command(name="help", description="Show Stackroom bot commands.")
 async def help_command(interaction: discord.Interaction):
-    embed = discord.Embed(title="Stackroom | Help", description="Project submissions and reviews.", color=DARK)
+    embed = discord.Embed(title="Stackroom | Help", description="Project project_submissions and reviews.", color=DARK)
     embed.add_field(name="/submit", value="Submit a Git repository for review.", inline=False)
     embed.add_field(name="/setup", value="Create or repair project channels and roles. Admin only.", inline=False)
     embed.add_field(name="/help", value="Show this command list.", inline=False)
@@ -308,7 +308,7 @@ async def submit(interaction: discord.Interaction, git_url: str):
         return await interaction.response.send_message("Send a valid HTTPS Git repository URL.", ephemeral=True)
     url, repo = parsed
     with db() as con:
-        exists = con.execute("SELECT status FROM submissions WHERE guild_id=? AND user_id=? AND url=? AND status IN ('pending','processing','accepted')",
+        exists = con.execute("SELECT status FROM project_submissions WHERE guild_id=? AND user_id=? AND url=? AND status IN ('pending','processing','accepted')",
                              (interaction.guild.id, interaction.user.id, url)).fetchone()
     if exists:
         message = "This repository is already accepted." if exists[0] == "accepted" else "This repository is already in review."
@@ -318,7 +318,7 @@ async def submit(interaction: discord.Interaction, git_url: str):
     submission_id = uuid.uuid4().hex
     created = datetime.now(timezone.utc).isoformat()
     with db() as con:
-        con.execute("""INSERT INTO submissions VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, ?, NULL, ?)""",
+        con.execute("""INSERT INTO project_submissions VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, ?, NULL, ?)""",
                     (submission_id, interaction.guild.id, interaction.user.id, url, repo,
                      config["submission_id"], config["showcase_id"], created))
     row = get_submission(submission_id)
@@ -329,12 +329,12 @@ async def submit(interaction: discord.Interaction, git_url: str):
         view = ReviewView(bot, submission_id)
         message = await channel.send(embed=review_embed(row), view=view, allowed_mentions=discord.AllowedMentions.none())
         with db() as con:
-            con.execute("UPDATE submissions SET review_message_id=? WHERE id=?", (message.id, submission_id))
+            con.execute("UPDATE project_submissions SET review_message_id=? WHERE id=?", (message.id, submission_id))
         bot.add_view(view, message_id=message.id)
         await interaction.followup.send("Submitted for review.", ephemeral=True)
     except Exception:
         with db() as con:
-            con.execute("DELETE FROM submissions WHERE id=?", (submission_id,))
+            con.execute("DELETE FROM project_submissions WHERE id=?", (submission_id,))
         log.exception("Submission failed")
         await interaction.followup.send("Submission failed. Contact a moderator.", ephemeral=True)
 
