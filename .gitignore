@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+stackroom.sqlite3
+stackroom.sqlite3-shm
+stackroom.sqlite3-wal
