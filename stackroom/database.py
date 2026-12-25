@@ -214,6 +214,14 @@ class Database:
             )
             await self._db().commit()
 
+    async def clear_review_message(self, submission_id: str) -> None:
+        async with self.lock:
+            await self._db().execute(
+                "UPDATE project_submissions SET review_message_id=NULL WHERE id=?",
+                (submission_id,),
+            )
+            await self._db().commit()
+
     async def pending_reviews(self) -> list[dict[str, Any]]:
         async with self.lock:
             cursor = await self._db().execute("""
