@@ -15,6 +15,16 @@ from ..validation import parse_git_repository_url
 log = logging.getLogger("stackroom.projects")
 
 
+def _message_nonce(submission_id: str, purpose: str) -> int:
+    """Return a stable, purpose-specific nonce for Discord's short-term deduplication."""
+    import hashlib
+
+    digest = hashlib.sha256(
+        f"stackroom:{purpose}:{submission_id}".encode("utf-8")
+    ).digest()
+    return int.from_bytes(digest[:8], byteorder="big", signed=False)
+
+
 def _review_embed(row: dict[str, Any]) -> discord.Embed:
     created = datetime.fromisoformat(row["created_at"])
     embed = make_embed(
@@ -198,7 +208,7 @@ class Projects(commands.Cog):
             # A stable nonce lets Discord deduplicate a retry after a short restart window.
             post = await showcase.send(
                 embed=_showcase_embed(row, interaction.user.id),
-                nonce=int(submission_id[:16], 16),
+                nonce=_message_nonce(submission_id, "review"),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             completed = await self.bot.database.complete_submission(
@@ -211,6 +221,36 @@ class Projects(commands.Cog):
                     "The review could not be saved. The showcase post was rolled back.",
                     ephemeral=True,
                 )
+        except discord.NotFound as exc:
+            await self.bot.database.release_submission(submission_id)
+            log.error(
+                "Discord returned NotFound while publishing submission %s "
+                "(guild=%s, showcase_channel=%s, http_status=%s, api_code=%s). "
+                "The submission remains pending.",
+                submission_id,
+                interaction.guild.id,
+                showcase.id,
+                exc.status,
+                exc.code,
+                exc_info=True,
+            )
+            return await interaction.followup.send(
+                "Discord could not resolve the showcase message request. "
+                "The submission is still pending; check the bot log for the channel and API error details.",
+                ephemeral=True,
+            )
+        except discord.Forbidden:
+            await self.bot.database.release_submission(submission_id)
+            log.exception(
+                "Missing permission to publish submission %s in channel %s",
+                submission_id,
+                showcase.id,
+            )
+            return await interaction.followup.send(
+                "I can't send messages or embeds in the showcase channel. "
+                "Check its channel permissions and run /setup again.",
+                ephemeral=True,
+            )
         except Exception:
             if post is not None:
                 try:
@@ -327,7 +367,7 @@ class Projects(commands.Cog):
             review_message = await review_channel.send(
                 embed=_review_embed(row),
                 view=view,
-                nonce=int(submission_id[:16], 16),
+                nonce=_message_nonce(submission_id, "showcase"),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             await self.bot.database.set_review_message(submission_id, review_message.id)
