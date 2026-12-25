@@ -295,7 +295,8 @@ class ServerSetup(commands.Cog):
             roles: dict[str, discord.Role] = {}
             for name, color, permissions, hoist in role_specs:
                 roles[name] = await _upsert_role(
-                    guild, name, color, permissions, hoist=hoist
+                    guild, name, color, permissions, hoist=hoist,
+                    members_intent=self.bot.intents.members,
                 )
 
             if any(me.top_role <= role for role in roles.values()):
@@ -356,6 +357,7 @@ class ServerSetup(commands.Cog):
 
             created = 0
             reused = 0
+            categories: dict[str, discord.CategoryChannel] = {}
             for position, (category_name, channel_specs) in enumerate(SERVER_LAYOUT):
                 if category_name == "START HERE":
                     category_overwrites = {
@@ -395,8 +397,13 @@ class ServerSetup(commands.Cog):
                     }
 
                 category = await _upsert_category(
-                    guild, category_name, position, category_overwrites
+                    guild,
+                    category_name,
+                    position,
+                    category_overwrites,
+                    managed_channel_names=tuple(channel_name for channel_name, _, _ in channel_specs),
                 )
+                categories[category_name] = category
 
                 for channel_name, topic, kind in channel_specs:
                     channel_overwrites = dict(category_overwrites)
@@ -424,6 +431,12 @@ class ServerSetup(commands.Cog):
                     created += int(was_created)
                     reused += int(not was_created)
 
+            deleted_categories = 0
+            for category_name, category in categories.items():
+                deleted_categories += await _cleanup_duplicate_categories(
+                    guild, category_name, category
+                )
+
             total = sum(len(channel_specs) for _, channel_specs in SERVER_LAYOUT)
             embed = make_embed(
                 "Server layout ready",
@@ -432,6 +445,7 @@ class ServerSetup(commands.Cog):
             embed.add_field(name="Categories", value=str(len(SERVER_LAYOUT)), inline=True)
             embed.add_field(name="Channels", value=str(total), inline=True)
             embed.add_field(name="Created / reused", value=f"{created} / {reused}", inline=True)
+            embed.add_field(name="Duplicate categories removed", value=str(deleted_categories), inline=True)
             embed.add_field(
                 name="Roles",
                 value="Server Admin · Moderator · Developer · Member · Muted",
@@ -490,15 +504,20 @@ class ServerSetup(commands.Cog):
 
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
+            existing_project_settings = await self.bot.database.get_project_settings(guild.id)
             reviewer = await _upsert_role(
                 guild, PROJECT_REVIEWER_ROLE,
                 SERVER_ROLE_COLORS[PROJECT_REVIEWER_ROLE],
                 discord.Permissions.none(),
+                preferred_id=existing_project_settings["reviewer_id"] if existing_project_settings else None,
+                members_intent=self.bot.intents.members,
             )
             contributor = await _upsert_role(
                 guild, PROJECT_CONTRIBUTOR_ROLE,
                 SERVER_ROLE_COLORS[PROJECT_CONTRIBUTOR_ROLE],
                 discord.Permissions.none(),
+                preferred_id=existing_project_settings["contributor_id"] if existing_project_settings else None,
+                members_intent=self.bot.intents.members,
             )
             if me.top_role <= reviewer or me.top_role <= contributor:
                 raise RuntimeError(
@@ -516,18 +535,13 @@ class ServerSetup(commands.Cog):
                     read_message_history=True, embed_links=True,
                 ),
             }
-            category = discord.utils.get(guild.categories, name=PROJECTS_CATEGORY)
-            if category is None:
-                category = await guild.create_category(
-                    PROJECTS_CATEGORY,
-                    overwrites=category_overwrites,
-                    reason="Stackroom project setup",
-                )
-            else:
-                await category.edit(
-                    overwrites=category_overwrites,
-                    reason="Stackroom project setup",
-                )
+            category = await _upsert_category(
+                guild,
+                PROJECTS_CATEGORY,
+                len(SERVER_LAYOUT),
+                category_overwrites,
+                managed_channel_names=(PROJECT_SUBMISSION_CHANNEL, PROJECT_SHOWCASE_CHANNEL),
+            )
 
             review_overwrites = dict(category_overwrites)
             showcase_overwrites = {
@@ -547,35 +561,25 @@ class ServerSetup(commands.Cog):
                 ),
             }
 
-            review = discord.utils.get(guild.text_channels, name=PROJECT_SUBMISSION_CHANNEL)
-            if review is None:
-                review = await guild.create_text_channel(
-                    PROJECT_SUBMISSION_CHANNEL,
-                    category=category,
-                    topic="Private project review queue.",
-                    overwrites=review_overwrites,
-                    reason="Stackroom project setup",
-                )
-            else:
-                await review.edit(
-                    category=category, topic="Private project review queue.",
-                    overwrites=review_overwrites, reason="Stackroom project setup",
-                )
-
-            showcase = discord.utils.get(guild.text_channels, name=PROJECT_SHOWCASE_CHANNEL)
-            if showcase is None:
-                showcase = await guild.create_text_channel(
-                    PROJECT_SHOWCASE_CHANNEL,
-                    category=category,
-                    topic="Approved community projects.",
-                    overwrites=showcase_overwrites,
-                    reason="Stackroom project setup",
-                )
-            else:
-                await showcase.edit(
-                    category=category, topic="Approved community projects.",
-                    overwrites=showcase_overwrites, reason="Stackroom project setup",
-                )
+            review, review_created = await _upsert_text_channel(
+                guild,
+                category,
+                PROJECT_SUBMISSION_CHANNEL,
+                "Private project review queue.",
+                review_overwrites,
+                preferred_id=existing_project_settings["submission_id"] if existing_project_settings else None,
+            )
+            showcase, showcase_created = await _upsert_text_channel(
+                guild,
+                category,
+                PROJECT_SHOWCASE_CHANNEL,
+                "Approved community projects.",
+                showcase_overwrites,
+                preferred_id=existing_project_settings["showcase_id"] if existing_project_settings else None,
+            )
+            category_duplicates_removed = await _cleanup_duplicate_categories(
+                guild, PROJECTS_CATEGORY, category
+            )
 
             await self.bot.database.save_project_settings(
                 guild.id, review.id, showcase.id, reviewer.id, contributor.id,
@@ -594,6 +598,16 @@ class ServerSetup(commands.Cog):
             embed.add_field(name="Showcase", value=showcase.mention, inline=True)
             embed.add_field(name="Reviewer", value=reviewer.mention, inline=True)
             embed.add_field(name="Contributor", value=contributor.mention, inline=True)
+            embed.add_field(
+                name="Channels reused",
+                value=f"{int(not review_created) + int(not showcase_created)} / 2",
+                inline=True,
+            )
+            embed.add_field(
+                name="Duplicate categories removed",
+                value=str(category_duplicates_removed),
+                inline=True,
+            )
             await interaction.followup.send(
                 embed=embed, ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none(),
@@ -642,12 +656,15 @@ class ServerSetup(commands.Cog):
 
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
+            existing_level_settings = await self.bot.database.get_level_settings(guild.id)
             role_ids: dict[str, int] = {}
             tier_roles: dict[str, discord.Role] = {}
             for tier in LEVEL_TIERS:
                 role = await _upsert_role(
                     guild, tier.name, tier.color,
                     discord.Permissions.none(), hoist=True,
+                    preferred_id=existing_level_settings[tier.setting_key] if existing_level_settings else None,
+                    members_intent=self.bot.intents.members,
                 )
                 tier_roles[tier.setting_key] = role
                 role_ids[tier.setting_key] = role.id
@@ -657,11 +674,9 @@ class ServerSetup(commands.Cog):
                     "Move my highest role above all four leveling roles, then run /lvlsetup again."
                 )
 
-            community = discord.utils.get(guild.categories, name="COMMUNITY")
-            if community is None:
-                community = await guild.create_category(
-                    "COMMUNITY", reason="Stackroom leveling setup"
-                )
+            community_matches = [item for item in guild.categories if item.name == "COMMUNITY"]
+            community_position = community_matches[0].position if community_matches else 3
+            community_overwrites = community_matches[0].overwrites if community_matches else {}
 
             overwrites = {
                 guild.default_role: discord.PermissionOverwrite(
@@ -682,21 +697,24 @@ class ServerSetup(commands.Cog):
                         send_messages=True, embed_links=True,
                     )
 
-            channel = discord.utils.get(guild.text_channels, name="levels")
-            if channel is None:
-                channel = await guild.create_text_channel(
-                    "levels", category=community,
-                    topic="Stackroom member level-ups and rank progression.",
-                    overwrites=overwrites,
-                    reason="Stackroom leveling setup",
-                )
-            else:
-                await channel.edit(
-                    category=community,
-                    topic="Stackroom member level-ups and rank progression.",
-                    overwrites=overwrites,
-                    reason="Stackroom leveling setup",
-                )
+            community = await _upsert_category(
+                guild,
+                "COMMUNITY",
+                community_position,
+                community_overwrites,
+                managed_channel_names=("general", "introductions", "media", "levels"),
+            )
+            channel, channel_created = await _upsert_text_channel(
+                guild,
+                community,
+                "levels",
+                "Stackroom member level-ups and rank progression.",
+                overwrites,
+                preferred_id=existing_level_settings["channel_id"] if existing_level_settings else None,
+            )
+            category_duplicates_removed = await _cleanup_duplicate_categories(
+                guild, "COMMUNITY", community
+            )
 
             await self.bot.database.save_level_settings(guild.id, channel.id, role_ids)
             embed = make_embed(
@@ -712,6 +730,16 @@ class ServerSetup(commands.Cog):
                     "Full Stacker · Level 20"
                 ),
                 inline=False,
+            )
+            embed.add_field(
+                name="Channel reused",
+                value="Yes" if not channel_created else "No",
+                inline=True,
+            )
+            embed.add_field(
+                name="Duplicate categories removed",
+                value=str(category_duplicates_removed),
+                inline=True,
             )
             embed.add_field(
                 name="XP rules",
