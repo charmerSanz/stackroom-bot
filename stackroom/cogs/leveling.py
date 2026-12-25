@@ -89,7 +89,6 @@ class Leveling(commands.Cog):
             message.guild is None
             or message.author.bot
             or message.webhook_id is not None
-            or not isinstance(message.author, discord.Member)
             or not _eligible_channel(message.channel)
         ):
             return
@@ -110,7 +109,20 @@ class Leveling(commands.Cog):
             return
 
         new_level = result["new_level"]
-        current_role = await self._sync_rank_role(message.author, settings, new_level)
+        member = message.author if isinstance(message.author, discord.Member) else None
+
+        # Gateway message payloads may not contain a cached Member object when
+        # the privileged members intent is disabled. Only fetch on a level-up.
+        if member is None and new_level > result["old_level"]:
+            try:
+                member = await message.guild.fetch_member(message.author.id)
+            except discord.HTTPException:
+                log.exception("Could not fetch levelled member %s", message.author.id)
+
+        current_role = (
+            await self._sync_rank_role(member, settings, new_level)
+            if member is not None else None
+        )
 
         if new_level <= result["old_level"]:
             return
