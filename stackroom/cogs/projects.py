@@ -195,8 +195,10 @@ class Projects(commands.Cog):
 
         post: discord.Message | None = None
         try:
+            # A stable nonce lets Discord deduplicate a retry after a short restart window.
             post = await showcase.send(
                 embed=_showcase_embed(row, interaction.user.id),
+                nonce=int(submission_id[:16], 16),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             completed = await self.bot.database.complete_submission(
@@ -325,6 +327,7 @@ class Projects(commands.Cog):
             review_message = await review_channel.send(
                 embed=_review_embed(row),
                 view=view,
+                nonce=int(submission_id[:16], 16),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             await self.bot.database.set_review_message(submission_id, review_message.id)
