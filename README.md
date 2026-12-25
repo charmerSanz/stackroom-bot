@@ -103,8 +103,9 @@ The default database filename remains `stackroom.sqlite3` to preserve the previo
 1. Create an application and bot in the Discord Developer Portal.
 2. Enable the bot and copy its token into `.env`. Never commit the token.
 3. Generate an invite URL with the `bot` and `applications.commands` scopes.
-4. Under **Bot → Privileged Gateway Intents**, enable **Server Members Intent**. Message Content intent is not needed.\n5. Grant Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, and Read Message History.
-5. Move the bot's highest role above every role it manages: Server Admin, Moderator, Developer, Member, Muted, Project Reviewer, Project Contributor, Newbie, Intermediate, Advanced, and Full Stacker.
+4. Under **Bot → Privileged Gateway Intents**, enable **Server Members Intent**. Message Content intent is not needed.
+5. Grant Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, and Read Message History.
+6. Move the bot's highest role above every role it manages: Server Admin, Moderator, Developer, Member, Muted, Project Reviewer, Project Contributor, Newbie, Intermediate, Advanced, and Full Stacker.
 
 ## Run
 
@@ -135,6 +136,7 @@ stackroom-bot/
 │   ├── database.py
 │   ├── embeds.py
 │   ├── levels.py
+│   ├── readme_preview.py
 │   ├── validation.py
 │   └── cogs/
 │       ├── general.py
