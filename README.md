@@ -6,7 +6,8 @@ A minimal project-submission bot for Stackroom. Dark embeds, concise messages, n
 
 - `/help` — show available commands.
 - `/submit git_url:<repository URL>` — submit an HTTPS Git repository for review.
-- `/setup` — create or repair the project channels and roles (server administrators only).
+- `/setup` — create or repair the bot project channels and roles (server administrators only).
+- `/svst` — create or repair the main server layout, categories, community roles, and permissions (server administrators only).
 
 ## Setup creates
 
@@ -20,9 +21,9 @@ A minimal project-submission bot for Stackroom. Dark embeds, concise messages, n
 - `Project Reviewer` — can accept or reject submissions.
 - `Project Contributor` — assigned when a project is accepted.
 
-Run `/setup` again to reuse and repair these resources.
+Run `/setup` again to reuse and repair these resources. `/svst` is separate and does not edit the `PROJECTS` category, `Project Reviewer`, or `Project Contributor` roles.
 
-## Submission flow
+## Main server layout (`/svst`)\n\nCreates five categories and twelve channels: `START HERE` (welcome, rules, announcements), `COMMUNITY` (general, introductions, media), `DEVELOPMENT` (coding-help, project-chat, resources), `SUPPORT` (get-help, suggestions), and `VOICE` (General, Study Room). It also creates `Server Admin`, `Moderator`, `Developer`, `Member`, and `Muted` roles. Information channels are read-only, chat areas allow member messages, moderators can manage messages, and muted members cannot chat or join voice. Existing matching resources are reused.\n\n## Submission flow
 
 1. A member runs `/submit` with an HTTPS Git repository URL.
 2. The bot posts a review card with Accept and Reject buttons.
@@ -85,7 +86,7 @@ Set `GUILD_ID` to your server ID for faster slash-command sync. Leave it as `0` 
 python bot.py
 ```
 
-Run `/setup` as a server administrator, then assign the Project Reviewer role to staff.
+Run `/svst` as a server administrator to create the main server layout. Run `/setup` separately to create the bot project-review channels and roles, then assign the Project Reviewer role to staff.
 
 The bot's highest role must be above Project Reviewer and Project Contributor. Move it higher in **Server Settings → Roles** if needed.
 
