@@ -26,7 +26,11 @@ A minimal project-submission bot for Stackroom. Dark embeds, concise messages, n
 
 Run `/setup` again to reuse and repair these resources. `/svst` is separate and does not edit the `PROJECTS` category, `Project Reviewer`, or `Project Contributor` roles.
 
-## Main server layout (`/svst`)\n\nCreates five categories and fourteen channels: `START HERE` (welcome, rules, announcements), `DEVELOPMENT` (coding-help, project-chat, stack-projects, github-feeds, resources), `COMMUNITY` (general, introductions, media), `SUPPORT` (get-help, suggestions), and `VOICE` (General, Study Room). It also creates `Server Admin`, `Moderator`, `Developer`, `Member`, and `Muted` roles. Information and GitHub feed channels are read-only, chat areas allow member messages, moderators can manage messages, and muted members cannot chat or join voice. Existing matching resources are reused.\n\n## Member leveling
+## Main server layout (`/svst`)
+
+Creates five categories and fourteen channels: `START HERE` (welcome, rules, announcements), `DEVELOPMENT` (coding-help, project-chat, stack-projects, github-feeds, resources), `COMMUNITY` (general, introductions, media), `SUPPORT` (get-help, suggestions), and `VOICE` (General, Study Room). It also creates `Server Admin`, `Moderator`, `Developer`, `Member`, and `Muted` roles. Information and GitHub feed channels are read-only, chat areas allow member messages, moderators can manage messages, and muted members cannot chat or join voice. Existing matching resources are reused.
+
+## Member leveling
 
 Run `/lvlsetup` once as a server administrator. It creates or repairs `#levels` under `COMMUNITY` and creates four Stackroom-themed roles:
 
