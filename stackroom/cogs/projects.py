@@ -62,12 +62,12 @@ class ReviewView(discord.ui.View):
         accept_button = discord.ui.Button(
             label="Accept",
             style=discord.ButtonStyle.secondary,
-            custom_id=f"stackroom:project:accept:{submission_id}",
+            custom_id=f"stackroom:accept:{submission_id}",
         )
         reject_button = discord.ui.Button(
             label="Reject",
             style=discord.ButtonStyle.secondary,
-            custom_id=f"stackroom:project:reject:{submission_id}",
+            custom_id=f"stackroom:reject:{submission_id}",
         )
         accept_button.callback = self.accept
         reject_button.callback = self.reject
