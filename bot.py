@@ -304,15 +304,17 @@ SERVER_LAYOUT = {
         ("rules", "Read the community rules before participating.", "readonly"),
         ("announcements", "Official server announcements.", "readonly"),
     ],
+    "DEVELOPMENT": [
+        ("coding-help", "Ask questions and help others with code.", "chat"),
+        ("project-chat", "Discuss projects, ideas, and collaboration.", "chat"),
+        ("stack-projects", "Share and discuss Stackroom community projects.", "chat"),
+        ("github-feeds", "GitHub repository activity and updates.", "readonly"),
+        ("resources", "Useful development resources and links.", "chat"),
+    ],
     "COMMUNITY": [
         ("general", "General community discussion.", "chat"),
         ("introductions", "Introduce yourself to the community.", "chat"),
         ("media", "Share images, clips, and other media.", "chat"),
-    ],
-    "DEVELOPMENT": [
-        ("coding-help", "Ask questions and help others with code.", "chat"),
-        ("project-chat", "Discuss projects, ideas, and collaboration.", "chat"),
-        ("resources", "Useful development resources and links.", "chat"),
     ],
     "SUPPORT": [
         ("get-help", "Ask the team for server or community help.", "chat"),
