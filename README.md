@@ -40,7 +40,7 @@ Run `/setup` to create the `PROJECTS` category:
 
 Members use `/submit git_url:` with a public HTTPS repository URL from GitHub, GitLab, Bitbucket, or Codeberg. Each member can submit up to three projects per hour and has a short command cooldown. Duplicate pending or accepted repositories are blocked.
 
-Reviewers use the Accept and Reject buttons. Accepted repositories are posted to the showcase and the submitter receives Project Contributor. Rejected repositories may be submitted again. Review controls survive restarts, and pending queue entries are restored when the bot reconnects.
+Reviewers use the Accept and Reject buttons. Accepted repositories are posted to the showcase with a short plain-text excerpt extracted from the repository's actual `README.md`, plus the repository link and submitter details. README lookup is best-effort: a missing or unavailable README does not block acceptance. The submitter receives Project Contributor. Rejected repositories may be submitted again. Review controls survive restarts, and pending queue entries are restored when the bot reconnects.
 
 Repositories are never cloned, downloaded, or executed.
 
@@ -59,7 +59,7 @@ Members earn a random 15–25 XP in discussion channels, with one award per memb
 
 Total XP required to reach a level follows the same progression used by the original bot: level 1 is 100 XP, level 2 is 300 XP, level 3 is 600 XP, level 5 is 1,500 XP, and level 20 is 21,000 XP. XP and levels are stored in SQLite and survive restarts.
 
-The bot only needs the non-privileged Guilds and Guild Messages intents. Message Content and Server Members privileged intents are not enabled or required.
+The bot uses Guilds and Guild Messages intents. It also requests the privileged Server Members intent so setup can safely transfer members from duplicate managed roles before deleting those duplicates. Enable **Server Members Intent** in the Discord Developer Portal under Bot → Privileged Gateway Intents. Message Content intent is not required.
 
 ## Installation
 
@@ -103,7 +103,7 @@ The default database filename remains `stackroom.sqlite3` to preserve the previo
 1. Create an application and bot in the Discord Developer Portal.
 2. Enable the bot and copy its token into `.env`. Never commit the token.
 3. Generate an invite URL with the `bot` and `applications.commands` scopes.
-4. Grant Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, and Read Message History.
+4. Under **Bot → Privileged Gateway Intents**, enable **Server Members Intent**. Message Content intent is not needed.\n5. Grant Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, and Read Message History.
 5. Move the bot's highest role above every role it manages: Server Admin, Moderator, Developer, Member, Muted, Project Reviewer, Project Contributor, Newbie, Intermediate, Advanced, and Full Stacker.
 
 ## Run
@@ -120,7 +120,7 @@ or
 python bot.py
 ```
 
-Run the setup commands in this order: `/svst`, `/setup`, then `/lvlsetup`. Each is safe to run again; existing managed resources are repaired rather than duplicated.
+Run the setup commands in this order: `/svst`, `/setup`, then `/lvlsetup`. Each command reuses existing resources, repairs their category, topic, colors, and permissions, and removes exact-name duplicates of managed channels and roles. Duplicate role assignments are transferred to the chosen canonical role before duplicate roles are deleted. Empty duplicate managed categories are removed; categories containing other channels are preserved to avoid deleting unrelated content. Existing database channel and role IDs are preferred so pending project reviews and level-role settings remain connected.
 
 ## Project structure
 
@@ -153,6 +153,6 @@ stackroom-bot/
 
 ## Development checks
 
-The GitHub Actions workflow compiles the project and runs the test suite on Python 3.10–3.13. Tests cover XP boundaries, tier selection, repository URL validation, XP cooldown persistence, and migration from the previous SQLite schema.
+The GitHub Actions workflow compiles the project and runs the test suite on Python 3.10–3.13. Tests cover XP boundaries, tier selection, repository URL validation, README excerpt extraction, showcase embed content, XP cooldown persistence, submission review transitions, duplicate protection, and migration from the previous SQLite schema.
 
 The bot has not been connected to a live Discord server as part of these checks. Discord permissions and role hierarchy still need to be verified in the target server.
