@@ -43,7 +43,7 @@ Run `/lvlsetup` once as a server administrator. It creates or repairs `#levels` 
 
 Members earn a random 15–25 XP from a message, with a 60-second XP cooldown per member. XP and levels are stored in SQLite and survive bot restarts. Every level-up is announced in `#levels`; the bot automatically replaces the member's previous level role with their current tier. The leveling channel itself does not award XP.
 
-The XP requirement increases each level: level 1 requires 100 XP, level 2 requires 300 total XP, level 3 requires 600 total XP, and so on. Use `/rank` for personal progress and `/leaderboard` for the top ten.
+The XP requirement increases each level: level 1 requires 100 XP, level 2 requires 300 total XP, level 3 requires 600 total XP, and so on. Use `/rank` for personal progress and `/leaderboard` for the top ten. The `#levels` channel is read-only for members and excludes its own messages from XP.
 
 The bot listens to normal guild message events but does not need to read message contents for XP, so the Message Content privileged intent is not required.
 
@@ -110,9 +110,9 @@ Set `GUILD_ID` to your server ID for faster slash-command sync. Leave it as `0` 
 python bot.py
 ```
 
-Run `/svst` as a server administrator to create the main server layout. Run `/setup` separately to create the bot project-review channels and roles, then assign the Project Reviewer role to staff. Run `/lvlsetup` to enable member leveling.
+Run `/svst` as a server administrator to create the main server layout. Run `/setup` separately to create the bot project-review channels and roles, then assign the Project Reviewer role to staff. Run `/lvlsetup` to enable member leveling. The base `/svst` layout creates 14 channels; `/lvlsetup` adds `#levels` as the fifteenth.
 
-The bot's highest role must be above Project Reviewer and Project Contributor. Move it higher in **Server Settings → Roles** if needed.
+The bot's highest role must be above every role it manages: Server Admin, Moderator, Developer, Member, Muted, Project Reviewer, Project Contributor, Newbie, Intermediate, Advanced, and Full Stacker. Move it higher in **Server Settings → Roles** if needed.
 
 ## Safeguards
 
