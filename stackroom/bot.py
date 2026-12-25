@@ -101,7 +101,3 @@ class StackroomBot(commands.Bot):
                 await interaction.response.send_message(message, ephemeral=True)
         except discord.HTTPException:
             log.exception("Could not send application command error response")
-
-
-async def setup(bot: commands.Bot) -> None:
-    raise RuntimeError("StackroomBot is the application entry point, not a loadable extension.")
