@@ -8,6 +8,9 @@ A minimal project-submission bot for Stackroom. Dark embeds, concise messages, n
 - `/submit git_url:<repository URL>` — submit an HTTPS Git repository for review.
 - `/setup` — create or repair the bot project channels and roles (server administrators only).
 - `/svst` — create or repair the main server layout, categories, community roles, and permissions (server administrators only).
+- `/lvlsetup` — create the `#levels` channel and leveling roles, then enable chat XP (server administrators only).
+- `/rank` — show your level, XP, and progress to the next level.
+- `/leaderboard` — show the top ten members by XP.
 
 ## Setup creates
 
@@ -23,7 +26,24 @@ A minimal project-submission bot for Stackroom. Dark embeds, concise messages, n
 
 Run `/setup` again to reuse and repair these resources. `/svst` is separate and does not edit the `PROJECTS` category, `Project Reviewer`, or `Project Contributor` roles.
 
-## Main server layout (`/svst`)\n\nCreates five categories and fourteen channels: `START HERE` (welcome, rules, announcements), `DEVELOPMENT` (coding-help, project-chat, stack-projects, github-feeds, resources), `COMMUNITY` (general, introductions, media), `SUPPORT` (get-help, suggestions), and `VOICE` (General, Study Room). It also creates `Server Admin`, `Moderator`, `Developer`, `Member`, and `Muted` roles. Information and GitHub feed channels are read-only, chat areas allow member messages, moderators can manage messages, and muted members cannot chat or join voice. Existing matching resources are reused.\n\n## Submission flow
+## Main server layout (`/svst`)\n\nCreates five categories and fourteen channels: `START HERE` (welcome, rules, announcements), `DEVELOPMENT` (coding-help, project-chat, stack-projects, github-feeds, resources), `COMMUNITY` (general, introductions, media), `SUPPORT` (get-help, suggestions), and `VOICE` (General, Study Room). It also creates `Server Admin`, `Moderator`, `Developer`, `Member`, and `Muted` roles. Information and GitHub feed channels are read-only, chat areas allow member messages, moderators can manage messages, and muted members cannot chat or join voice. Existing matching resources are reused.\n\n## Member leveling
+
+Run `/lvlsetup` once as a server administrator. It creates or repairs `#levels` under `COMMUNITY` and creates four Stackroom-themed roles:
+
+| Role | Starting level |
+|---|---:|
+| Newbie | 1 |
+| Intermediate | 5 |
+| Advanced | 10 |
+| Full Stacker | 20 |
+
+Members earn a random 15–25 XP from a message, with a 60-second XP cooldown per member. XP and levels are stored in SQLite and survive bot restarts. Every level-up is announced in `#levels`; the bot automatically replaces the member's previous level role with their current tier. The leveling channel itself does not award XP.
+
+The XP requirement increases each level: level 1 requires 100 XP, level 2 requires 300 total XP, level 3 requires 600 total XP, and so on. Use `/rank` for personal progress and `/leaderboard` for the top ten.
+
+The bot listens to normal guild message events but does not need to read message contents for XP, so the Message Content privileged intent is not required.
+
+## Submission flow
 
 1. A member runs `/submit` with an HTTPS Git repository URL.
 2. The bot posts a review card with Accept and Reject buttons.
@@ -86,7 +106,7 @@ Set `GUILD_ID` to your server ID for faster slash-command sync. Leave it as `0` 
 python bot.py
 ```
 
-Run `/svst` as a server administrator to create the main server layout. Run `/setup` separately to create the bot project-review channels and roles, then assign the Project Reviewer role to staff.
+Run `/svst` as a server administrator to create the main server layout. Run `/setup` separately to create the bot project-review channels and roles, then assign the Project Reviewer role to staff. Run `/lvlsetup` to enable member leveling.
 
 The bot's highest role must be above Project Reviewer and Project Contributor. Move it higher in **Server Settings → Roles** if needed.
 
