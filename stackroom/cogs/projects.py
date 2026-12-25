@@ -10,6 +10,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from ..embeds import make_embed
+from ..readme_preview import get_readme_excerpt
 from ..validation import parse_git_repository_url
 
 log = logging.getLogger("stackroom.projects")
@@ -39,7 +40,11 @@ def _review_embed(row: dict[str, Any]) -> discord.Embed:
     return embed
 
 
-def _showcase_embed(row: dict[str, Any], reviewer_id: int) -> discord.Embed:
+def _showcase_embed(
+    row: dict[str, Any],
+    reviewer_id: int,
+    readme_excerpt: str | None = None,
+) -> discord.Embed:
     embed = discord.Embed(
         title=discord.utils.escape_markdown(row["repo"])[:256],
         url=row["url"],
@@ -49,6 +54,14 @@ def _showcase_embed(row: dict[str, Any], reviewer_id: int) -> discord.Embed:
     embed.set_footer(text="cps's pet")
     embed.add_field(name="Submitted by", value=f"<@{row['user_id']}>", inline=True)
     embed.add_field(name="Reviewed by", value=f"<@{reviewer_id}>", inline=True)
+    if readme_excerpt:
+        embed.add_field(name="From README.md", value=readme_excerpt[:1024], inline=False)
+    else:
+        embed.add_field(
+            name="Repository notes",
+            value="No readable README.md was found in the repository's default branch.",
+            inline=False,
+        )
     embed.timestamp = datetime.fromisoformat(row["created_at"])
     return embed
 
@@ -205,10 +218,11 @@ class Projects(commands.Cog):
 
         post: discord.Message | None = None
         try:
-            # A stable nonce lets Discord deduplicate a retry after a short restart window.
+            # README retrieval is best-effort; a missing README must not block acceptance.
+            readme_excerpt = await get_readme_excerpt(row["url"])
             post = await showcase.send(
-                embed=_showcase_embed(row, interaction.user.id),
-                nonce=_message_nonce(submission_id, "review"),
+                embed=_showcase_embed(row, interaction.user.id, readme_excerpt),
+                nonce=_message_nonce(submission_id, "showcase"),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             completed = await self.bot.database.complete_submission(
@@ -367,7 +381,7 @@ class Projects(commands.Cog):
             review_message = await review_channel.send(
                 embed=_review_embed(row),
                 view=view,
-                nonce=_message_nonce(submission_id, "showcase"),
+                nonce=_message_nonce(submission_id, "review"),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             await self.bot.database.set_review_message(submission_id, review_message.id)
