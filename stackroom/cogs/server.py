@@ -675,8 +675,15 @@ class ServerSetup(commands.Cog):
                 )
 
             community_matches = [item for item in guild.categories if item.name == "COMMUNITY"]
-            community_position = community_matches[0].position if community_matches else 3
-            community_overwrites = community_matches[0].overwrites if community_matches else {}
+            selected_community = max(
+                community_matches,
+                key=lambda item: sum(
+                    1 for child in item.channels
+                    if child.name in {"general", "introductions", "media", "levels"}
+                ),
+            ) if community_matches else None
+            community_position = selected_community.position if selected_community else 3
+            community_overwrites = selected_community.overwrites if selected_community else {}
 
             overwrites = {
                 guild.default_role: discord.PermissionOverwrite(
