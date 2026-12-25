@@ -9,10 +9,6 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from ..constants import (
-    PROJECT_CONTRIBUTOR_ROLE,
-    PROJECT_REVIEWER_ROLE,
-)
 from ..embeds import make_embed
 from ..validation import parse_git_repository_url
 
@@ -65,7 +61,7 @@ class ReviewView(discord.ui.View):
 
         accept_button = discord.ui.Button(
             label="Accept",
-            style=discord.ButtonStyle.success,
+            style=discord.ButtonStyle.secondary,
             custom_id=f"stackroom:project:accept:{submission_id}",
         )
         reject_button = discord.ui.Button(
