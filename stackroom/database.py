@@ -178,9 +178,22 @@ class Database:
                     review_channel_id, showcase_channel_id, created_at,
                 ))
             except aiosqlite.IntegrityError:
+                await db.rollback()
                 return None, "duplicate"
             await db.commit()
             return await self._get_submission_unlocked(submission_id), None
+
+    async def repoint_pending_submissions(
+        self, guild_id: int, review_channel_id: int, showcase_channel_id: int,
+    ) -> None:
+        """Keep queued submissions connected to channels repaired by /setup."""
+        async with self.lock:
+            await self._db().execute("""
+                UPDATE project_submissions
+                SET review_channel_id=?, showcase_channel_id=?
+                WHERE guild_id=? AND status='pending'
+            """, (review_channel_id, showcase_channel_id, guild_id))
+            await self._db().commit()
 
     async def _get_submission_unlocked(self, submission_id: str) -> dict[str, Any] | None:
         cursor = await self._db().execute(
