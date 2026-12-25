@@ -24,7 +24,7 @@ class Settings:
         except ValueError as exc:
             raise RuntimeError("GUILD_ID must be a number or 0.") from exc
 
-        database_path = Path(os.getenv("DATABASE_PATH", "data/stackroom.sqlite3")).expanduser()
+        database_path = Path(os.getenv("DATABASE_PATH", "stackroom.sqlite3")).expanduser()
         log_level = os.getenv("LOG_LEVEL", "INFO").upper()
         if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
             log_level = "INFO"
