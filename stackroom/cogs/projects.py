@@ -34,11 +34,13 @@ def _review_embed(row: dict[str, Any]) -> discord.Embed:
 
 
 def _showcase_embed(row: dict[str, Any], reviewer_id: int) -> discord.Embed:
-    embed = make_embed(
-        discord.utils.escape_markdown(row["repo"])[:256],
-        f"[Open repository]({row['url']})",
+    embed = discord.Embed(
+        title=discord.utils.escape_markdown(row["repo"])[:256],
+        url=row["url"],
+        description=f"[Open repository]({row['url']})",
+        color=0x20242B,
     )
-    embed.url = row["url"]
+    embed.set_footer(text="cps's pet")
     embed.add_field(name="Submitted by", value=f"<@{row['user_id']}>", inline=True)
     embed.add_field(name="Reviewed by", value=f"<@{reviewer_id}>", inline=True)
     embed.timestamp = datetime.fromisoformat(row["created_at"])
@@ -199,7 +201,7 @@ class Projects(commands.Cog):
                     "The review could not be saved. The showcase post was rolled back.",
                     ephemeral=True,
                 )
-        except (discord.HTTPException, Exception):
+        except Exception:
             if post is not None:
                 try:
                     await post.delete()
@@ -214,6 +216,11 @@ class Projects(commands.Cog):
 
         contributor = interaction.guild.get_role(settings["contributor_id"])
         submitter = interaction.guild.get_member(row["user_id"])
+        if submitter is None:
+            try:
+                submitter = await interaction.guild.fetch_member(row["user_id"])
+            except discord.HTTPException:
+                submitter = None
         if contributor and submitter:
             try:
                 await submitter.add_roles(
