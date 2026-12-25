@@ -112,7 +112,7 @@ async def fetch_readme_markdown(repository_url: str) -> str | None:
                     return body.decode("utf-8-sig", errors="replace") if body else None
 
             if host == "gitlab.com":
-                project_path = quote("/".join(segments[:2]), safe="")
+                project_path = quote("/".join(segments), safe="")
                 api_url = (
                     f"https://gitlab.com/api/v4/projects/{project_path}/"
                     "repository/files/README.md/raw?ref=HEAD"
