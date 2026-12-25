@@ -490,6 +490,9 @@ class ServerSetup(commands.Cog):
             await self.bot.database.repoint_pending_submissions(
                 guild.id, review.id, showcase.id,
             )
+            projects = self.bot.get_cog("Projects")
+            if projects is not None:
+                await projects.restore_views(force=True)
             embed = make_embed(
                 "Project review ready",
                 "Members can submit Git repositories. Reviewers can approve or reject them.",
