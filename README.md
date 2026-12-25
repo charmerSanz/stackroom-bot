@@ -144,7 +144,8 @@ stackroom-bot/
 │       ├── projects.py
 │       └── leveling.py
 ├── tests/
-│   └── test_logic.py
+│   ├── test_logic.py
+│   └── test_imports.py
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
