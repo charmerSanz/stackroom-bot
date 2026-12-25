@@ -17,6 +17,7 @@ class StackroomBot(commands.Bot):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.messages = True
+        intents.members = True
 
         super().__init__(
             command_prefix=commands.when_mentioned,
