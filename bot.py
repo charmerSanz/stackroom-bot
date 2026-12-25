@@ -245,7 +245,8 @@ async def get_or_create_channel(guild, category, name, overwrites, topic):
 async def help_command(interaction: discord.Interaction):
     embed = discord.Embed(title="Stackroom | Help", description="Project project_submissions and reviews.", color=DARK)
     embed.add_field(name="/submit", value="Submit a Git repository for review.", inline=False)
-    embed.add_field(name="/setup", value="Create or repair project channels and roles. Admin only.", inline=False)
+    embed.add_field(name="/setup", value="Create or repair the bot review channels and roles. Admin only.", inline=False)
+    embed.add_field(name="/svst", value="Set up the main server layout. Admin only.", inline=False)
     embed.add_field(name="/help", value="Show this command list.", inline=False)
     await interaction.response.send_message(embed=footer(embed), ephemeral=True)
 
@@ -293,6 +294,190 @@ async def setup(interaction: discord.Interaction):
     except Exception as exc:
         log.exception("Setup failed")
         await interaction.followup.send(f"Setup couldn't finish: {str(exc)[:700]}", ephemeral=True)
+
+
+# General server layout managed by /svst. The PROJECTS category and the
+# Project Reviewer / Project Contributor roles belong exclusively to /setup.
+SERVER_LAYOUT = {
+    "START HERE": [
+        ("welcome", "Welcome and server information.", "readonly"),
+        ("rules", "Read the community rules before participating.", "readonly"),
+        ("announcements", "Official server announcements.", "readonly"),
+    ],
+    "COMMUNITY": [
+        ("general", "General community discussion.", "chat"),
+        ("introductions", "Introduce yourself to the community.", "chat"),
+        ("media", "Share images, clips, and other media.", "chat"),
+    ],
+    "DEVELOPMENT": [
+        ("coding-help", "Ask questions and help others with code.", "chat"),
+        ("project-chat", "Discuss projects, ideas, and collaboration.", "chat"),
+        ("resources", "Useful development resources and links.", "chat"),
+    ],
+    "SUPPORT": [
+        ("get-help", "Ask the team for server or community help.", "chat"),
+        ("suggestions", "Share ideas to improve the community.", "chat"),
+    ],
+    "VOICE": [
+        ("General", "Community voice chat.", "voice"),
+        ("Study Room", "Quiet voice room for focused work.", "voice"),
+    ],
+}
+
+
+async def get_or_create_server_role(guild, name, colour, permissions):
+    role = discord.utils.get(guild.roles, name=name)
+    if role:
+        return role
+    return await guild.create_role(
+        name=name, colour=colour, permissions=permissions,
+        hoist=False, mentionable=False, reason="Stackroom server setup"
+    )
+
+
+async def get_or_create_server_category(guild, name, overwrites):
+    category = discord.utils.get(guild.categories, name=name)
+    if category:
+        await category.edit(overwrites=overwrites, reason="Stackroom server setup")
+        return category
+    return await guild.create_category(name, overwrites=overwrites, reason="Stackroom server setup")
+
+
+async def create_server_layout_channel(guild, category, name, topic, kind):
+    existing = discord.utils.get(category.channels, name=name)
+    if existing:
+        if kind == "voice" and isinstance(existing, discord.VoiceChannel):
+            return existing
+        if kind != "voice" and isinstance(existing, discord.TextChannel):
+            await existing.edit(topic=topic, sync_permissions=True, reason="Stackroom server setup")
+            return existing
+        raise RuntimeError(f"An item named #{name} already exists with a different channel type.")
+    if kind == "voice":
+        return await guild.create_voice_channel(name, category=category, reason="Stackroom server setup")
+    return await guild.create_text_channel(
+        name, category=category, topic=topic, sync_permissions=True,
+        reason="Stackroom server setup"
+    )
+
+
+@bot.tree.command(name="svst", description="Set up the main server categories, channels, roles, and permissions.")
+async def server_setup(interaction: discord.Interaction):
+    if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("Admins only.", ephemeral=True)
+
+    guild = interaction.guild
+    me = guild.me
+    if not me or not me.guild_permissions.manage_channels or not me.guild_permissions.manage_roles:
+        return await interaction.response.send_message("I need Manage Channels and Manage Roles.", ephemeral=True)
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        # These are general server roles. Bot-specific roles from /setup are not edited.
+        admin_role = await get_or_create_server_role(
+            guild, "Server Admin", discord.Colour.from_rgb(190, 190, 198),
+            discord.Permissions(administrator=True)
+        )
+        moderator_role = await get_or_create_server_role(
+            guild, "Moderator", discord.Colour.from_rgb(105, 125, 150),
+            discord.Permissions(manage_messages=True, moderate_members=True, kick_members=True,
+                                manage_threads=True, view_audit_log=True)
+        )
+        developer_role = await get_or_create_server_role(
+            guild, "Developer", discord.Colour.from_rgb(90, 115, 135), discord.Permissions.none()
+        )
+        member_role = await get_or_create_server_role(
+            guild, "Member", discord.Colour.from_rgb(145, 155, 170), discord.Permissions.none()
+        )
+        muted_role = await get_or_create_server_role(
+            guild, "Muted", discord.Colour.from_rgb(95, 95, 100), discord.Permissions.none()
+        )
+
+        if me.top_role <= admin_role or me.top_role <= moderator_role or me.top_role <= developer_role or me.top_role <= member_role or me.top_role <= muted_role:
+            raise RuntimeError("Move my highest role above the server roles, then run /svst again.")
+
+        everyone = guild.default_role
+        base_view = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
+        readonly_everyone = discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True, send_messages=False,
+            add_reactions=False, create_public_threads=False, create_private_threads=False
+        )
+        chat_everyone = discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True, send_messages=True,
+            send_messages_in_threads=True, create_public_threads=True, add_reactions=True
+        )
+        muted_deny = discord.PermissionOverwrite(
+            send_messages=False, send_messages_in_threads=False, add_reactions=False,
+            speak=False, connect=False
+        )
+
+        layouts = [
+            ("START HERE", {
+                everyone: readonly_everyone,
+                member_role: readonly_everyone,
+                moderator_role: base_view,
+                admin_role: base_view,
+                me: base_view,
+            }),
+            ("COMMUNITY", {
+                everyone: chat_everyone,
+                muted_role: muted_deny,
+                moderator_role: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True, manage_messages=True),
+                admin_role: base_view,
+                me: base_view,
+            }),
+            ("DEVELOPMENT", {
+                everyone: chat_everyone,
+                muted_role: muted_deny,
+                moderator_role: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True, manage_messages=True),
+                admin_role: base_view,
+                me: base_view,
+            }),
+            ("SUPPORT", {
+                everyone: chat_everyone,
+                muted_role: muted_deny,
+                moderator_role: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True, manage_messages=True),
+                admin_role: base_view,
+                me: base_view,
+            }),
+            ("VOICE", {
+                everyone: discord.PermissionOverwrite(view_channel=True, connect=True, speak=True),
+                muted_role: discord.PermissionOverwrite(view_channel=True, connect=False, speak=False),
+                moderator_role: discord.PermissionOverwrite(view_channel=True, connect=True, speak=True, mute_members=True, move_members=True),
+                admin_role: discord.PermissionOverwrite(view_channel=True, connect=True, speak=True),
+                me: discord.PermissionOverwrite(view_channel=True, connect=True, speak=True),
+            }),
+        ]
+
+        made_channels = 0
+        reused_channels = 0
+        for category_name, overwrites in layouts:
+            category = await get_or_create_server_category(guild, category_name, overwrites)
+            for channel_name, topic, kind in SERVER_LAYOUT[category_name]:
+                existed = discord.utils.get(category.channels, name=channel_name)
+                await create_server_layout_channel(guild, category, channel_name, topic, kind)
+                if existed:
+                    reused_channels += 1
+                else:
+                    made_channels += 1
+
+        total_layout_channels = sum(len(channels) for channels in SERVER_LAYOUT.values())
+        embed = discord.Embed(
+            title="Server setup complete",
+            description="Your main server layout is ready. Existing bot channels and bot roles were left untouched.",
+            color=DARK
+        )
+        embed.add_field(name="Categories", value=str(len(SERVER_LAYOUT)), inline=True)
+        embed.add_field(name="Channels", value=f"{total_layout_channels} total", inline=True)
+        embed.add_field(name="Created / reused", value=f"{made_channels} created · {reused_channels} reused", inline=False)
+        embed.add_field(name="Roles", value="Server Admin, Moderator, Developer, Member, Muted", inline=False)
+        embed.add_field(name="Permissions", value="Read-only information, moderated chat, and restricted muted access.", inline=False)
+        await interaction.followup.send(
+            embed=footer(embed), ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none()
+        )
+    except Exception as exc:
+        log.exception("Full server setup failed")
+        await interaction.followup.send(f"Server setup couldn't finish: {str(exc)[:700]}", ephemeral=True)
 
 
 @bot.tree.command(name="submit", description="Submit a Git repository for review.")
