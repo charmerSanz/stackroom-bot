@@ -45,8 +45,9 @@ def extract_readme_excerpt(markdown: str, limit: int = MAX_EXCERPT_LENGTH) -> st
 
         line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
         line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        if line.startswith("#"):
+            continue
         line = re.sub(r"<https?://[^>]+>", " ", line)
-        line = re.sub(r"^#{1,6}\s*", "", line)
         line = re.sub(r"^>\s?", "", line)
         line = re.sub(r"^[-*+]\s+", "", line)
         line = re.sub(r"^\d+[.)]\s+", "", line)
