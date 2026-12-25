@@ -487,6 +487,9 @@ class ServerSetup(commands.Cog):
             await self.bot.database.save_project_settings(
                 guild.id, review.id, showcase.id, reviewer.id, contributor.id,
             )
+            await self.bot.database.repoint_pending_submissions(
+                guild.id, review.id, showcase.id,
+            )
             embed = make_embed(
                 "Project review ready",
                 "Members can submit Git repositories. Reviewers can approve or reject them.",
