@@ -190,9 +190,14 @@ class Database:
         async with self.lock:
             await self._db().execute("""
                 UPDATE project_submissions
-                SET review_channel_id=?, showcase_channel_id=?
+                SET review_message_id=CASE
+                        WHEN review_channel_id<>? THEN NULL
+                        ELSE review_message_id
+                    END,
+                    review_channel_id=?,
+                    showcase_channel_id=?
                 WHERE guild_id=? AND status='pending'
-            """, (review_channel_id, showcase_channel_id, guild_id))
+            """, (review_channel_id, review_channel_id, showcase_channel_id, guild_id))
             await self._db().commit()
 
     async def _get_submission_unlocked(self, submission_id: str) -> dict[str, Any] | None:
