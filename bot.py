@@ -122,6 +122,7 @@ async def sync_level_role(member, config, level):
             await member.remove_roles(*remove, reason="Stackroom level role updated")
     except discord.HTTPException:
         log.exception("Could not update level roles for member %s", member.id)
+        return None
     return target
 
 
@@ -232,7 +233,7 @@ class ReviewView(discord.ui.View):
             return await interaction.response.send_message("Use this in the server.", ephemeral=True)
         config = settings(interaction.guild.id)
         if not config or not can_review(interaction.user, config):
-            return await interaction.response.send_message("You can't review project_submissions.", ephemeral=True)
+            return await interaction.response.send_message("You can't review project submissions.", ephemeral=True)
         row = get_submission(self.submission_id)
         if not row or row["status"] != "pending":
             return await interaction.response.send_message("This submission was already reviewed.", ephemeral=True)
@@ -321,7 +322,7 @@ async def get_or_create_channel(guild, category, name, overwrites, topic):
 
 @bot.tree.command(name="help", description="Show Stackroom bot commands.")
 async def help_command(interaction: discord.Interaction):
-    embed = discord.Embed(title="Stackroom | Help", description="Project project_submissions and reviews.", color=DARK)
+    embed = discord.Embed(title="Stackroom | Help", description="Project submissions, community tools, and member progression.", color=DARK)
     embed.add_field(name="/submit", value="Submit a Git repository for review.", inline=False)
     embed.add_field(name="/setup", value="Create or repair the bot review channels and roles. Admin only.", inline=False)
     embed.add_field(name="/svst", value="Set up the main server layout. Admin only.", inline=False)
@@ -634,6 +635,16 @@ async def lvlsetup(interaction: discord.Interaction):
                 (guild.id, channel.id, tier_roles["newbie_role_id"].id,
                  tier_roles["intermediate_role_id"].id, tier_roles["advanced_role_id"].id,
                  tier_roles["full_stacker_role_id"].id))
+
+        saved_config = level_config(guild.id)
+        with db() as con:
+            known_members = con.execute(
+                "SELECT user_id, level FROM member_levels WHERE guild_id=?", (guild.id,)
+            ).fetchall()
+        for user_id, saved_level in known_members:
+            member = guild.get_member(user_id)
+            if member and saved_level > 0:
+                await sync_level_role(member, saved_config, saved_level)
 
         embed = discord.Embed(
             title="Leveling is active",
