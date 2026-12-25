@@ -56,9 +56,11 @@ async def _upsert_role(
     permissions: discord.Permissions,
     *,
     hoist: bool = False,
+    preferred_id: int | None = None,
+    members_intent: bool = False,
 ) -> discord.Role:
-    role = discord.utils.get(guild.roles, name=name)
-    if role is None:
+    matches = [role for role in guild.roles if role.name == name]
+    if not matches:
         return await guild.create_role(
             name=name,
             colour=discord.Colour(color),
@@ -67,6 +69,55 @@ async def _upsert_role(
             mentionable=False,
             reason="Stackroom server configuration",
         )
+
+    preferred = next((role for role in matches if role.id == preferred_id), None)
+    role = preferred or matches[0]
+    duplicates = [item for item in matches if item.id != role.id]
+
+    if duplicates:
+        if not members_intent:
+            raise RuntimeError(
+                f"Duplicate roles named {name!r} were found. Enable Server Members Intent "
+                "in the Discord Developer Portal, restart the bot, and rerun setup. "
+                "No duplicate roles were deleted."
+            )
+
+        me = guild.me
+        if me is None or any(me.top_role <= item for item in matches):
+            raise RuntimeError(
+                f"My highest role must be above every duplicate {name!r} role before I can merge and delete them."
+            )
+
+        # Load the complete member list before deleting duplicate roles so role
+        # assignments can be transferred instead of silently lost.
+        members = [member async for member in guild.fetch_members(limit=None)]
+        duplicate_ids = {item.id for item in duplicates}
+        affected = [
+            member for member in members
+            if any(member_role.id in duplicate_ids for member_role in member.roles)
+        ]
+        if any(member.top_role >= me.top_role for member in affected):
+            raise RuntimeError(
+                f"At least one member holding a duplicate {name!r} role is above my role. "
+                "Move my highest role above that member, then rerun setup."
+            )
+
+        for member in affected:
+            held_duplicates = [
+                member_role for member_role in member.roles
+                if member_role.id in duplicate_ids
+            ]
+            if role not in member.roles:
+                await member.add_roles(
+                    role, reason=f"Merge duplicate Stackroom role: {name}"
+                )
+            await member.remove_roles(
+                *held_duplicates, reason=f"Remove duplicate Stackroom role: {name}"
+            )
+
+        for duplicate in duplicates:
+            await duplicate.delete(reason=f"Remove duplicate Stackroom role: {name}")
+
     await role.edit(
         colour=discord.Colour(color),
         permissions=permissions,
@@ -82,23 +133,47 @@ async def _upsert_category(
     name: str,
     position: int,
     overwrites: dict,
+    *,
+    managed_channel_names: tuple[str, ...] = (),
 ) -> discord.CategoryChannel:
-    category = discord.utils.get(guild.categories, name=name)
-    if category is None:
+    matches = [category for category in guild.categories if category.name == name]
+    if matches:
+        category = max(
+            matches,
+            key=lambda item: sum(
+                1 for child in item.channels if child.name in managed_channel_names
+            ),
+        )
+    else:
         category = await guild.create_category(
             name,
             overwrites=overwrites,
             reason="Stackroom server configuration",
         )
-    else:
-        await category.edit(
-            overwrites=overwrites,
-            position=position,
-            reason="Stackroom server configuration",
-        )
-    if category.position != position:
-        await category.edit(position=position, reason="Stackroom category ordering")
+    await category.edit(
+        overwrites=overwrites,
+        position=position,
+        reason="Stackroom server configuration",
+    )
     return category
+
+
+async def _cleanup_duplicate_categories(
+    guild: discord.Guild,
+    name: str,
+    canonical: discord.CategoryChannel,
+) -> int:
+    removed = 0
+    for duplicate in [item for item in guild.categories if item.name == name and item.id != canonical.id]:
+        if duplicate.channels:
+            log.warning(
+                "Keeping duplicate category %s (%s) because it still contains non-managed channels: %s",
+                name, duplicate.id, [channel.name for channel in duplicate.channels],
+            )
+            continue
+        await duplicate.delete(reason=f"Remove empty duplicate Stackroom category: {name}")
+        removed += 1
+    return removed
 
 
 async def _upsert_text_channel(
@@ -107,8 +182,13 @@ async def _upsert_text_channel(
     name: str,
     topic: str,
     overwrites: dict,
+    *,
+    preferred_id: int | None = None,
 ) -> tuple[discord.TextChannel, bool]:
-    channel = discord.utils.get(guild.text_channels, name=name)
+    matches = [channel for channel in guild.text_channels if channel.name == name]
+    channel = next((item for item in matches if item.id == preferred_id), None)
+    if channel is None:
+        channel = next((item for item in matches if item.category_id == category.id), None)
     created = channel is None
     if channel is None:
         channel = await guild.create_text_channel(
@@ -125,6 +205,10 @@ async def _upsert_text_channel(
             overwrites=overwrites,
             reason="Stackroom server configuration",
         )
+
+    for duplicate in matches:
+        if duplicate.id != channel.id:
+            await duplicate.delete(reason=f"Remove duplicate Stackroom channel: {name}")
     return channel, created
 
 
@@ -133,8 +217,13 @@ async def _upsert_voice_channel(
     category: discord.CategoryChannel,
     name: str,
     overwrites: dict,
+    *,
+    preferred_id: int | None = None,
 ) -> tuple[discord.VoiceChannel, bool]:
-    channel = discord.utils.get(guild.voice_channels, name=name)
+    matches = [channel for channel in guild.voice_channels if channel.name == name]
+    channel = next((item for item in matches if item.id == preferred_id), None)
+    if channel is None:
+        channel = next((item for item in matches if item.category_id == category.id), None)
     created = channel is None
     if channel is None:
         channel = await guild.create_voice_channel(
@@ -149,6 +238,10 @@ async def _upsert_voice_channel(
             overwrites=overwrites,
             reason="Stackroom server configuration",
         )
+
+    for duplicate in matches:
+        if duplicate.id != channel.id:
+            await duplicate.delete(reason=f"Remove duplicate Stackroom voice channel: {name}")
     return channel, created
 
 
