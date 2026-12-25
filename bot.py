@@ -751,6 +751,66 @@ async def submit(interaction: discord.Interaction, git_url: str):
 
 
 @bot.event
+async def on_message(message: discord.Message):
+    if not message.guild or message.author.bot or message.webhook_id:
+        return
+    if not isinstance(message.author, discord.Member):
+        return
+
+    config = level_config(message.guild.id)
+    if not config or message.channel.id == config["channel_id"]:
+        return
+
+    now = time.time()
+    with db() as con:
+        row = con.execute(
+            "SELECT xp, level, last_xp_at FROM member_levels WHERE guild_id=? AND user_id=?",
+            (message.guild.id, message.author.id)
+        ).fetchone()
+        old_xp, old_level, last_xp_at = row if row else (0, 0, 0.0)
+        if now - last_xp_at < XP_COOLDOWN_SECONDS:
+            return
+
+        gained = random.randint(XP_MIN_PER_MESSAGE, XP_MAX_PER_MESSAGE)
+        new_xp = old_xp + gained
+        new_level = level_from_xp(new_xp)
+        con.execute("""INSERT INTO member_levels (guild_id, user_id, xp, level, last_xp_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+            xp=excluded.xp, level=excluded.level, last_xp_at=excluded.last_xp_at""",
+            (message.guild.id, message.author.id, new_xp, new_level, now)
+        )
+
+    if new_level <= old_level:
+        return
+
+    try:
+        promoted_role = await sync_level_role(message.author, config, new_level)
+        channel = message.guild.get_channel(config["channel_id"])
+        if channel is None:
+            channel = await message.guild.fetch_channel(config["channel_id"])
+        if not isinstance(channel, discord.TextChannel):
+            return
+
+        embed = discord.Embed(
+            title="Level up",
+            description=f"{message.author.mention} reached **Level {new_level}**.",
+            color=DARK
+        )
+        embed.set_thumbnail(url=message.author.display_avatar.url)
+        embed.add_field(name="Total XP", value=f"{new_xp:,}", inline=True)
+        if promoted_role:
+            embed.add_field(name="Stackroom rank", value=promoted_role.name, inline=True)
+        embed.add_field(name="Next level", value=f"{xp_required(new_level + 1) - new_xp:,} XP remaining", inline=True)
+        await channel.send(
+            embed=footer(embed), allowed_mentions=discord.AllowedMentions.none()
+        )
+    except Exception:
+        log.exception("Could not announce level-up for member %s", message.author.id)
+
+
+
+@bot.event
 async def on_ready():
     log.info("Logged in as %s", bot.user)
 
