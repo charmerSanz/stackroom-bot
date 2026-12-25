@@ -325,6 +325,9 @@ async def help_command(interaction: discord.Interaction):
     embed.add_field(name="/submit", value="Submit a Git repository for review.", inline=False)
     embed.add_field(name="/setup", value="Create or repair the bot review channels and roles. Admin only.", inline=False)
     embed.add_field(name="/svst", value="Set up the main server layout. Admin only.", inline=False)
+    embed.add_field(name="/lvlsetup", value="Set up chat leveling and level roles. Admin only.", inline=False)
+    embed.add_field(name="/rank", value="View your level and XP progress.", inline=False)
+    embed.add_field(name="/leaderboard", value="Show the top members by XP.", inline=False)
     embed.add_field(name="/help", value="Show this command list.", inline=False)
     await interaction.response.send_message(embed=footer(embed), ephemeral=True)
 
@@ -499,14 +502,14 @@ async def server_setup(interaction: discord.Interaction):
                 admin_role: base_view,
                 me: base_view,
             }),
-            ("COMMUNITY", {
+            ("DEVELOPMENT", {
                 everyone: chat_everyone,
                 muted_role: muted_deny,
                 moderator_role: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True, manage_messages=True),
                 admin_role: base_view,
                 me: base_view,
             }),
-            ("DEVELOPMENT", {
+            ("COMMUNITY", {
                 everyone: chat_everyone,
                 muted_role: muted_deny,
                 moderator_role: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True, manage_messages=True),
@@ -559,6 +562,148 @@ async def server_setup(interaction: discord.Interaction):
     except Exception as exc:
         log.exception("Full server setup failed")
         await interaction.followup.send(f"Server setup couldn't finish: {str(exc)[:700]}", ephemeral=True)
+
+
+@bot.tree.command(name="lvlsetup", description="Set up Stackroom chat leveling, level roles, and announcements.")
+async def lvlsetup(interaction: discord.Interaction):
+    if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("Admins only.", ephemeral=True)
+
+    guild = interaction.guild
+    me = guild.me
+    if not me or not me.guild_permissions.manage_channels or not me.guild_permissions.manage_roles:
+        return await interaction.response.send_message("I need Manage Channels and Manage Roles.", ephemeral=True)
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        tier_roles = {}
+        for name, threshold, colour, key in LEVEL_TIERS:
+            role = discord.utils.get(guild.roles, name=name)
+            if role:
+                await role.edit(colour=colour, hoist=False, mentionable=False, reason="Stackroom leveling setup")
+            else:
+                role = await guild.create_role(
+                    name=name, colour=colour, hoist=False, mentionable=False,
+                    reason="Stackroom leveling setup"
+                )
+            tier_roles[key] = role
+
+        if any(me.top_role <= role for role in tier_roles.values()):
+            raise RuntimeError("Move my highest role above Newbie, Intermediate, Advanced, and Full Stacker, then run /lvlsetup again.")
+
+        community = discord.utils.get(guild.categories, name="COMMUNITY")
+        if community is None:
+            community = await guild.create_category("COMMUNITY", reason="Stackroom leveling setup")
+
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(
+                view_channel=True, read_message_history=True, send_messages=False,
+                add_reactions=False, create_public_threads=False, create_private_threads=False
+            ),
+            me: discord.PermissionOverwrite(
+                view_channel=True, read_message_history=True, send_messages=True, embed_links=True
+            ),
+        }
+        moderator = discord.utils.get(guild.roles, name="Moderator")
+        if moderator:
+            overwrites[moderator] = discord.PermissionOverwrite(
+                view_channel=True, read_message_history=True, send_messages=True,
+                manage_messages=True, embed_links=True
+            )
+
+        channel = discord.utils.get(guild.text_channels, name="levels")
+        if channel:
+            await channel.edit(
+                category=community, topic="Stackroom level-ups and member progression.",
+                overwrites=overwrites, reason="Stackroom leveling setup"
+            )
+        else:
+            channel = await guild.create_text_channel(
+                "levels", category=community,
+                topic="Stackroom level-ups and member progression.",
+                overwrites=overwrites, reason="Stackroom leveling setup"
+            )
+
+        with db() as con:
+            con.execute("""INSERT INTO leveling_settings VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET channel_id=excluded.channel_id,
+                newbie_role_id=excluded.newbie_role_id,
+                intermediate_role_id=excluded.intermediate_role_id,
+                advanced_role_id=excluded.advanced_role_id,
+                full_stacker_role_id=excluded.full_stacker_role_id""",
+                (guild.id, channel.id, tier_roles["newbie_role_id"].id,
+                 tier_roles["intermediate_role_id"].id, tier_roles["advanced_role_id"].id,
+                 tier_roles["full_stacker_role_id"].id))
+
+        embed = discord.Embed(
+            title="Leveling is active",
+            description="Chat activity now earns XP. Level-ups and role promotions are posted in this channel.",
+            color=DARK
+        )
+        embed.add_field(name="XP", value="15–25 XP per message, with a 60-second cooldown per member.", inline=False)
+        embed.add_field(name="Rank progression", value="Newbie · Level 1\nIntermediate · Level 5\nAdvanced · Level 10\nFull Stacker · Level 20", inline=False)
+        embed.add_field(name="Commands", value="/rank · /leaderboard", inline=False)
+        await interaction.followup.send(
+            embed=footer(embed), ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none()
+        )
+    except Exception as exc:
+        log.exception("Leveling setup failed")
+        await interaction.followup.send(f"Leveling setup couldn't finish: {str(exc)[:700]}", ephemeral=True)
+
+
+@bot.tree.command(name="rank", description="View your Stackroom level and XP progress.")
+async def rank(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Use this command in the server.", ephemeral=True)
+    if not level_config(interaction.guild.id):
+        return await interaction.response.send_message("An admin needs to run /lvlsetup first.", ephemeral=True)
+
+    xp, level = get_member_level(interaction.guild.id, interaction.user.id)
+    current_floor = xp_required(level)
+    next_floor = xp_required(level + 1)
+    earned = max(0, xp - current_floor)
+    needed = max(1, next_floor - current_floor)
+    progress = min(1.0, earned / needed)
+    filled = round(progress * 12)
+    bar = "█" * filled + "—" * (12 - filled)
+
+    embed = discord.Embed(
+        title=f"{interaction.user.display_name}'s Stackroom rank",
+        color=DARK
+    )
+    embed.set_thumbnail(url=interaction.user.display_avatar.url)
+    embed.add_field(name="Level", value=str(level), inline=True)
+    embed.add_field(name="Total XP", value=f"{xp:,}", inline=True)
+    embed.add_field(name="Next level", value=f"{next_floor - xp:,} XP to go", inline=True)
+    embed.add_field(name="Progress", value=f"{bar}\n{earned:,} / {needed:,} XP", inline=False)
+    await interaction.response.send_message(embed=footer(embed), ephemeral=True)
+
+
+@bot.tree.command(name="leaderboard", description="Show the top Stackroom members by level and XP.")
+async def leaderboard(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Use this command in the server.", ephemeral=True)
+    if not level_config(interaction.guild.id):
+        return await interaction.response.send_message("An admin needs to run /lvlsetup first.", ephemeral=True)
+
+    with db() as con:
+        rows = con.execute(
+            "SELECT user_id, level, xp FROM member_levels WHERE guild_id=? ORDER BY xp DESC LIMIT 10",
+            (interaction.guild.id,)
+        ).fetchall()
+    if not rows:
+        return await interaction.response.send_message("No members have earned XP yet.", ephemeral=True)
+
+    lines = [
+        f"{index}. <@{user_id}> — Level {level} · {xp:,} XP"
+        for index, (user_id, level, xp) in enumerate(rows, start=1)
+    ]
+    embed = discord.Embed(title="Stackroom leaderboard", description="\n".join(lines), color=DARK)
+    await interaction.response.send_message(
+        embed=footer(embed), allowed_mentions=discord.AllowedMentions.none()
+    )
+
 
 
 @bot.tree.command(name="submit", description="Submit a Git repository for review.")
