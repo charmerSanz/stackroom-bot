@@ -1,136 +1,158 @@
 # Stackroom Discord Bot
 
-A minimal project-submission bot for Stackroom. Dark embeds, concise messages, no emoji styling, and the footer `cps's pet`.
+A small, modular Discord bot for a developer community. It uses dark graphite embeds, concise messages, no emoji styling, and the footer `cps's pet`.
 
 ## Commands
 
-- `/help` — show available commands.
-- `/submit git_url:<repository URL>` — submit an HTTPS Git repository for review.
-- `/setup` — create or repair the bot project channels and roles (server administrators only).
-- `/svst` — create or repair the main server layout, categories, community roles, and permissions (server administrators only).
-- `/lvlsetup` — create the `#levels` channel and leveling roles, then enable chat XP (server administrators only).
-- `/rank` — show your level, XP, and progress to the next level.
-- `/leaderboard` — show the top ten members by XP.
+| Command | Access | Purpose |
+|---|---|---|
+| /help | Everyone | Show the command list. |
+| /ping | Everyone | Check gateway latency. |
+| /submit git_url: | Members | Submit a public Git repository for review. |
+| /rank [member] | Members | View a member's XP and level progress. |
+| /leaderboard | Members | Show the top ten members by XP. |
+| /svst | Administrators | Create or repair the main server layout. |
+| /setup | Administrators | Create or repair project review channels and roles. |
+| /lvlsetup | Administrators | Create or repair the leveling channel and rank roles. |
 
-## Setup creates
+## Server layout
 
-**Category:** `PROJECTS`
+Run `/svst` to create or repair five categories and fifteen channels:
 
-**Channels**
-- `#project-submission` — private review queue for reviewers.
-- `#project-showcase` — public, read-only channel for accepted projects.
+- **START HERE:** welcome, rules, announcements.
+- **DEVELOPMENT:** coding-help, project-chat, stack-projects, github-feeds, resources.
+- **COMMUNITY:** general, introductions, media.
+- **SUPPORT:** get-help, suggestions.
+- **VOICE:** General, Study Room.
 
-**Roles**
-- `Project Reviewer` — can accept or reject submissions.
-- `Project Contributor` — assigned when a project is accepted.
+It also manages the Server Admin, Moderator, Developer, Member, and Muted roles. Information channels and the GitHub feed channel are read-only; discussion channels permit member messages; muted members cannot chat or join voice.
 
-Run `/setup` again to reuse and repair these resources. `/svst` is separate and does not edit the `PROJECTS` category, `Project Reviewer`, or `Project Contributor` roles.
+The Server Admin role created by the bot does not grant Discord Administrator privileges. Use Discord's native Administrator permission for actual server administrators. Moderator permissions are limited to message moderation, member timeouts, thread management, and audit-log viewing.
 
-## Main server layout (`/svst`)
+The GitHub feed channel is a prepared read-only channel. GitHub webhooks or repository subscriptions are not configured by this bot.
 
-Creates five categories and fourteen channels: `START HERE` (welcome, rules, announcements), `DEVELOPMENT` (coding-help, project-chat, stack-projects, github-feeds, resources), `COMMUNITY` (general, introductions, media), `SUPPORT` (get-help, suggestions), and `VOICE` (General, Study Room). It also creates `Server Admin`, `Moderator`, `Developer`, `Member`, and `Muted` roles. Information and GitHub feed channels are read-only, chat areas allow member messages, moderators can manage messages, and muted members cannot chat or join voice. Existing matching resources are reused.
+## Project submissions
+
+Run `/setup` to create the `PROJECTS` category:
+
+- `#project-submission` is private to Project Reviewers and the bot.
+- `#project-showcase` is public and read-only.
+
+Members use `/submit git_url:` with a public HTTPS repository URL from GitHub, GitLab, Bitbucket, or Codeberg. Each member can submit up to three projects per hour and has a short command cooldown. Duplicate pending or accepted repositories are blocked.
+
+Reviewers use the Accept and Reject buttons. Accepted repositories are posted to the showcase and the submitter receives Project Contributor. Rejected repositories may be submitted again. Review controls survive restarts, and pending queue entries are restored when the bot reconnects.
+
+Repositories are never cloned, downloaded, or executed.
 
 ## Member leveling
 
-Run `/lvlsetup` once as a server administrator. It creates or repairs `#levels` under `COMMUNITY` and creates four Stackroom-themed roles:
+Run `/lvlsetup` to create `#levels` under COMMUNITY and these role tiers:
 
-| Role | Starting level |
+| Rank | Minimum level |
 |---|---:|
 | Newbie | 1 |
 | Intermediate | 5 |
 | Advanced | 10 |
 | Full Stacker | 20 |
 
-Members earn a random 15–25 XP from a message, with a 60-second XP cooldown per member. XP and levels are stored in SQLite and survive bot restarts. Every level-up is announced in `#levels`; the bot automatically replaces the member's previous level role with their current tier. The leveling channel itself does not award XP.
+Members earn a random 15–25 XP in discussion channels, with one award per member every 60 seconds. The bot excludes announcements, information channels, GitHub feeds, project-review channels, and the levels log. Each level-up is announced in `#levels`, and the bot replaces the member's previous tier role with their current tier.
 
-The XP requirement increases each level: level 1 requires 100 XP, level 2 requires 300 total XP, level 3 requires 600 total XP, and so on. Use `/rank` for personal progress and `/leaderboard` for the top ten. The `#levels` channel is read-only for members and excludes its own messages from XP.
+Total XP required to reach a level follows the same progression used by the original bot: level 1 is 100 XP, level 2 is 300 XP, level 3 is 600 XP, level 5 is 1,500 XP, and level 20 is 21,000 XP. XP and levels are stored in SQLite and survive restarts.
 
-The bot listens to normal guild message events but does not need to read message contents for XP, so the Message Content privileged intent is not required.
+The bot only needs the non-privileged Guilds and Guild Messages intents. Message Content and Server Members privileged intents are not enabled or required.
 
-## Submission flow
+## Installation
 
-1. A member runs `/submit` with an HTTPS Git repository URL.
-2. The bot posts a review card with Accept and Reject buttons.
-3. A reviewer makes a decision.
-4. Accepted projects are posted in `#project-showcase`.
-5. The submitter receives the Project Contributor role.
-6. The review card is updated and its buttons are removed.
+Requirements: Python 3.10 or newer.
 
-Submissions and server configuration are stored in SQLite. Pending review buttons remain available after restarts.
+### Windows
 
-## Requirements
-
-- Python 3.10+
-- A Discord application and bot token
-- Server permissions to manage channels and roles
-
-## Create and invite the bot
-
-1. Create an application at https://discord.com/developers/applications.
-2. Open **Bot** and create/reset its token. Keep it private.
-3. Under **OAuth2 → URL Generator**, select `bot` and `applications.commands`.
-4. Grant: Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, and Read Message History.
-5. Use the generated URL to invite the bot.
-
-Privileged intents are not required.
-
-## Install
-
-Windows:
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-copy .env.example .env
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-Linux/macOS:
+### Linux / macOS
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-## Configure
+## Configuration
 
-Add your token to `.env`:
+Add the bot token to `.env`:
 
 ```env
-DISCORD_TOKEN=put_your_bot_token_here
+DISCORD_TOKEN=your_bot_token
 GUILD_ID=0
 DATABASE_PATH=stackroom.sqlite3
+LOG_LEVEL=INFO
 ```
 
-Set `GUILD_ID` to your server ID for faster slash-command sync. Leave it as `0` for global sync.
+Set `GUILD_ID` to your development server ID to sync commands to that server immediately. Keep it as `0` to sync globally.
+
+The default database filename remains `stackroom.sqlite3` to preserve the previous bot's data. Do not delete or replace this file during an update. Existing submission settings and member XP are migrated when the new bot starts.
+
+## Discord application setup
+
+1. Create an application and bot in the Discord Developer Portal.
+2. Enable the bot and copy its token into `.env`. Never commit the token.
+3. Generate an invite URL with the `bot` and `applications.commands` scopes.
+4. Grant Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, and Read Message History.
+5. Move the bot's highest role above every role it manages: Server Admin, Moderator, Developer, Member, Muted, Project Reviewer, Project Contributor, Newbie, Intermediate, Advanced, and Full Stacker.
 
 ## Run
+
+Either entry point works:
+
+```bash
+python main.py
+```
+
+or
 
 ```bash
 python bot.py
 ```
 
-Run `/svst` as a server administrator to create the main server layout. Run `/setup` separately to create the bot project-review channels and roles, then assign the Project Reviewer role to staff. Run `/lvlsetup` to enable member leveling. The base `/svst` layout creates 14 channels; `/lvlsetup` adds `#levels` as the fifteenth.
+Run the setup commands in this order: `/svst`, `/setup`, then `/lvlsetup`. Each is safe to run again; existing managed resources are repaired rather than duplicated.
 
-The bot's highest role must be above every role it manages: Server Admin, Moderator, Developer, Member, Muted, Project Reviewer, Project Contributor, Newbie, Intermediate, Advanced, and Full Stacker. Move it higher in **Server Settings → Roles** if needed.
-
-## Safeguards
-
-- HTTPS repository links only.
-- Duplicate pending and accepted submissions are blocked per member.
-- Rejected repositories can be submitted again.
-- Review buttons persist across restarts.
-- Bot messages do not ping users or roles.
-- Submitted repositories are never downloaded or executed.
-- No generated project descriptions.
-
-## Files
+## Project structure
 
 ```text
 stackroom-bot/
+├── main.py
 ├── bot.py
-├── requirements.txt
+├── stackroom/
+│   ├── bot.py
+│   ├── config.py
+│   ├── constants.py
+│   ├── database.py
+│   ├── embeds.py
+│   ├── levels.py
+│   ├── validation.py
+│   └── cogs/
+│       ├── general.py
+│       ├── server.py
+│       ├── projects.py
+│       └── leveling.py
+├── tests/
+│   └── test_logic.py
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── .env.example
-├── .gitignore
+├── requirements.txt
 └── README.md
 ```
+
+## Development checks
+
+The GitHub Actions workflow compiles the project and runs the test suite on Python 3.10–3.13. Tests cover XP boundaries, tier selection, repository URL validation, XP cooldown persistence, and migration from the previous SQLite schema.
+
+The bot has not been connected to a live Discord server as part of these checks. Discord permissions and role hierarchy still need to be verified in the target server.
