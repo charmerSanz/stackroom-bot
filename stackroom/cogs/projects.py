@@ -86,10 +86,9 @@ class Projects(commands.Cog):
         self.bot = bot
         self._views_restored = False
 
-    async def restore_views(self) -> None:
-        if self._views_restored:
+    async def restore_views(self, *, force: bool = False) -> None:
+        if self._views_restored and not force:
             return
-        self._views_restored = True
 
         rows = await self.bot.database.pending_reviews()
         for row in rows:
@@ -107,8 +106,19 @@ class Projects(commands.Cog):
                 continue
 
             view = ReviewView(self, row["id"])
-            if row.get("review_message_id"):
-                self.bot.add_view(view, message_id=row["review_message_id"])
+            message_id = row.get("review_message_id")
+            if message_id:
+                try:
+                    await channel.fetch_message(message_id)
+                except discord.NotFound:
+                    await self.bot.database.clear_review_message(row["id"])
+                    message_id = None
+                except discord.HTTPException:
+                    log.exception("Could not verify review message for submission %s", row["id"])
+                    continue
+
+            if message_id:
+                self.bot.add_view(view, message_id=message_id)
                 continue
 
             try:
@@ -121,6 +131,8 @@ class Projects(commands.Cog):
                 self.bot.add_view(view, message_id=message.id)
             except discord.HTTPException:
                 log.exception("Could not restore review message for submission %s", row["id"])
+
+        self._views_restored = True
 
     async def review_submission(
         self,
