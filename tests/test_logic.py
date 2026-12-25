@@ -154,3 +154,111 @@ def test_database_migrates_previous_schema(tmp_path: Path) -> None:
             await database.close()
 
     asyncio.run(run())
+
+
+
+def test_submission_review_state_and_rate_limit() -> None:
+    async def run() -> None:
+        database = Database(Path(":memory:"))
+        await database.open()
+        try:
+            kwargs = {
+                "guild_id": 10,
+                "user_id": 20,
+                "url": "https://github.com/example/project",
+                "repo": "project",
+                "review_channel_id": 30,
+                "showcase_channel_id": 40,
+            }
+            first, error = await database.create_submission(
+                submission_id="submission-one", **kwargs
+            )
+            assert error is None
+            assert first is not None
+            assert first["status"] == "pending"
+
+            duplicate, duplicate_error = await database.create_submission(
+                submission_id="submission-duplicate", **kwargs
+            )
+            assert duplicate is None
+            assert duplicate_error == "duplicate"
+
+            await database.set_review_message("submission-one", 300)
+            claimed = await database.claim_submission("submission-one", 99)
+            assert claimed is not None
+            assert claimed["status"] == "processing"
+
+            second_claim = await database.claim_submission("submission-one", 100)
+            assert second_claim is None
+
+            completed = await database.complete_submission(
+                "submission-one", "accepted", 99, showcase_message_id=400
+            )
+            assert completed is True
+            saved = await database.get_submission("submission-one")
+            assert saved is not None
+            assert saved["status"] == "accepted"
+            assert saved["showcase_message_id"] == 400
+
+            # A completed project still counts against the duplicate guard.
+            repeated, repeated_error = await database.create_submission(
+                submission_id="submission-repeat", **kwargs
+            )
+            assert repeated is None
+            assert repeated_error == "duplicate"
+
+            # Repointing an in-flight queue clears the old message reference.
+            pending, pending_error = await database.create_submission(
+                submission_id="submission-two",
+                **{
+                    **kwargs,
+                    "url": "https://github.com/example/another-project",
+                },
+            )
+            assert pending_error is None and pending is not None
+            await database.set_review_message("submission-two", 301)
+            await database.repoint_pending_submissions(10, 31, 41)
+            repaired = await database.get_submission("submission-two")
+            assert repaired is not None
+            assert repaired["review_channel_id"] == 31
+            assert repaired["showcase_channel_id"] == 41
+            assert repaired["review_message_id"] is None
+        finally:
+            await database.close()
+
+    asyncio.run(run())
+
+
+def test_submission_hourly_limit() -> None:
+    async def run() -> None:
+        database = Database(Path(":memory:"))
+        await database.open()
+        try:
+            for index in range(3):
+                row, error = await database.create_submission(
+                    submission_id=f"submission-{index}",
+                    guild_id=10,
+                    user_id=20,
+                    url=f"https://github.com/example/project-{index}",
+                    repo=f"project-{index}",
+                    review_channel_id=30,
+                    showcase_channel_id=40,
+                )
+                assert error is None
+                assert row is not None
+
+            limited, error = await database.create_submission(
+                submission_id="submission-four",
+                guild_id=10,
+                user_id=20,
+                url="https://github.com/example/project-four",
+                repo="project-four",
+                review_channel_id=30,
+                showcase_channel_id=40,
+            )
+            assert limited is None
+            assert error == "rate_limited"
+        finally:
+            await database.close()
+
+    asyncio.run(run())
