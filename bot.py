@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import re
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -25,6 +27,15 @@ REVIEWER_ROLE = "Project Reviewer"
 CONTRIBUTOR_ROLE = "Project Contributor"
 DARK = discord.Color.from_rgb(24, 24, 27)
 FOOTER = "cps's pet"
+XP_COOLDOWN_SECONDS = 60
+XP_MIN_PER_MESSAGE = 15
+XP_MAX_PER_MESSAGE = 25
+LEVEL_TIERS = (
+    ("Newbie", 1, discord.Colour.from_rgb(148, 148, 158), "newbie_role_id"),
+    ("Intermediate", 5, discord.Colour.from_rgb(104, 125, 149), "intermediate_role_id"),
+    ("Advanced", 10, discord.Colour.from_rgb(91, 126, 158), "advanced_role_id"),
+    ("Full Stacker", 20, discord.Colour.from_rgb(196, 204, 216), "full_stacker_role_id"),
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 log = logging.getLogger("stackroom")
@@ -49,6 +60,15 @@ def init_db():
         con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS active_project_submission
             ON project_submissions(guild_id, user_id, url)
             WHERE status IN ('pending', 'processing', 'accepted')""")
+        con.execute("""CREATE TABLE IF NOT EXISTS leveling_settings (
+            guild_id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL,
+            newbie_role_id INTEGER NOT NULL, intermediate_role_id INTEGER NOT NULL,
+            advanced_role_id INTEGER NOT NULL, full_stacker_role_id INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS member_levels (
+            guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            xp INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 0,
+            last_xp_at REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY(guild_id, user_id))""")
 
 
 def settings(guild_id):
@@ -57,6 +77,61 @@ def settings(guild_id):
     if not row:
         return None
     return dict(zip(("guild_id", "submission_id", "showcase_id", "reviewer_id", "contributor_id"), row))
+
+
+def level_config(guild_id):
+    with db() as con:
+        row = con.execute("SELECT * FROM leveling_settings WHERE guild_id=?", (guild_id,)).fetchone()
+    if not row:
+        return None
+    return dict(zip(("guild_id", "channel_id", "newbie_role_id", "intermediate_role_id",
+                     "advanced_role_id", "full_stacker_role_id"), row))
+
+
+def xp_required(level):
+    if level <= 0:
+        return 0
+    return 100 * level + 50 * level * (level - 1)
+
+
+def level_from_xp(total_xp):
+    level = 0
+    while level < 1000 and total_xp >= xp_required(level + 1):
+        level += 1
+    return level
+
+
+def tier_role_for_level(guild, config, level):
+    chosen = None
+    for name, threshold, colour, key in LEVEL_TIERS:
+        if level >= threshold:
+            chosen = guild.get_role(config[key])
+    return chosen
+
+
+async def sync_level_role(member, config, level):
+    target = tier_role_for_level(member.guild, config, level)
+    if target is None:
+        return None
+    tier_ids = {config[key] for name, threshold, colour, key in LEVEL_TIERS}
+    remove = [role for role in member.roles if role.id in tier_ids and role.id != target.id]
+    try:
+        if target not in member.roles:
+            await member.add_roles(target, reason=f"Reached Stackroom level {level}")
+        if remove:
+            await member.remove_roles(*remove, reason="Stackroom level role updated")
+    except discord.HTTPException:
+        log.exception("Could not update level roles for member %s", member.id)
+    return target
+
+
+def get_member_level(guild_id, user_id):
+    with db() as con:
+        row = con.execute(
+            "SELECT xp, level FROM member_levels WHERE guild_id=? AND user_id=?",
+            (guild_id, user_id)
+        ).fetchone()
+    return row if row else (0, 0)
 
 
 def get_submission(submission_id):
@@ -226,7 +301,10 @@ bot = StackroomBot()
 
 async def get_or_create_role(guild, name, color):
     role = discord.utils.get(guild.roles, name=name)
-    return role or await guild.create_role(name=name, colour=color, hoist=False, mentionable=False, reason="Stackroom setup")
+    if role:
+        await role.edit(colour=color, hoist=False, mentionable=False, reason="Stackroom role styling")
+        return role
+    return await guild.create_role(name=name, colour=color, hoist=False, mentionable=False, reason="Stackroom setup")
 
 
 async def get_or_create_category(guild):
@@ -330,6 +408,7 @@ SERVER_LAYOUT = {
 async def get_or_create_server_role(guild, name, colour, permissions):
     role = discord.utils.get(guild.roles, name=name)
     if role:
+        await role.edit(colour=colour, hoist=False, mentionable=False, reason="Stackroom role styling")
         return role
     return await guild.create_role(
         name=name, colour=colour, permissions=permissions,
