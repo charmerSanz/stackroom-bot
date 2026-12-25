@@ -49,6 +49,30 @@ def _require_bot_permissions(
         raise RuntimeError("I need these permissions: " + ", ".join(missing) + ".")
 
 
+async def _load_member_snapshot(
+    guild: discord.Guild,
+    role_names: tuple[str, ...],
+    members_intent: bool,
+) -> list[discord.Member] | None:
+    duplicate_names = [
+        name for name in role_names
+        if sum(1 for role in guild.roles if role.name == name) > 1
+    ]
+    if not duplicate_names:
+        return None
+    if not members_intent:
+        raise RuntimeError(
+            "Duplicate managed roles were found. Enable Server Members Intent in the "
+            "Discord Developer Portal, restart the bot, and rerun setup. No roles were deleted."
+        )
+    try:
+        return [member async for member in guild.fetch_members(limit=None)]
+    except discord.Forbidden as exc:
+        raise RuntimeError(
+            "Discord did not allow me to read the member list needed to merge duplicate roles."
+        ) from exc
+
+
 async def _upsert_role(
     guild: discord.Guild,
     name: str,
@@ -58,6 +82,7 @@ async def _upsert_role(
     hoist: bool = False,
     preferred_id: int | None = None,
     members_intent: bool = False,
+    member_snapshot: list[discord.Member] | None = None,
 ) -> discord.Role:
     matches = [role for role in guild.roles if role.name == name]
     if not matches:
@@ -79,12 +104,14 @@ async def _upsert_role(
             raise RuntimeError(
                 f"Discord manages one of the duplicate {name!r} roles, so I cannot safely merge or delete it."
             )
-        if not members_intent:
-            raise RuntimeError(
-                f"Duplicate roles named {name!r} were found. Enable Server Members Intent "
-                "in the Discord Developer Portal, restart the bot, and rerun setup. "
-                "No duplicate roles were deleted."
-            )
+        if member_snapshot is None:
+            if not members_intent:
+                raise RuntimeError(
+                    f"Duplicate roles named {name!r} were found. Enable Server Members Intent "
+                    "in the Discord Developer Portal, restart the bot, and rerun setup. "
+                    "No duplicate roles were deleted."
+                )
+            member_snapshot = [member async for member in guild.fetch_members(limit=None)]
 
         me = guild.me
         if me is None or any(me.top_role <= item for item in matches):
@@ -94,10 +121,9 @@ async def _upsert_role(
 
         # Load the complete member list before deleting duplicate roles so role
         # assignments can be transferred instead of silently lost.
-        members = [member async for member in guild.fetch_members(limit=None)]
         duplicate_ids = {item.id for item in duplicates}
         affected = [
-            member for member in members
+            member for member in member_snapshot
             if any(member_role.id in duplicate_ids for member_role in member.roles)
         ]
         if any(member.top_role >= me.top_role for member in affected):
@@ -121,6 +147,7 @@ async def _upsert_role(
 
         for duplicate in duplicates:
             await duplicate.delete(reason=f"Remove duplicate Stackroom role: {name}")
+        log.info("Merged and removed %s duplicate role(s) named %s in guild %s", len(duplicates), name, guild.id)
 
     await role.edit(
         colour=discord.Colour(color),
@@ -306,11 +333,15 @@ class ServerSetup(commands.Cog):
                 ("Muted", 0x555B64, discord.Permissions.none(), False),
             )
 
+            member_snapshot = await _load_member_snapshot(
+                guild, tuple(spec[0] for spec in role_specs), self.bot.intents.members
+            )
             roles: dict[str, discord.Role] = {}
             for name, color, permissions, hoist in role_specs:
                 roles[name] = await _upsert_role(
                     guild, name, color, permissions, hoist=hoist,
                     members_intent=self.bot.intents.members,
+                    member_snapshot=member_snapshot,
                 )
 
             if any(me.top_role <= role for role in roles.values()):
@@ -519,12 +550,18 @@ class ServerSetup(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             existing_project_settings = await self.bot.database.get_project_settings(guild.id)
+            member_snapshot = await _load_member_snapshot(
+                guild,
+                (PROJECT_REVIEWER_ROLE, PROJECT_CONTRIBUTOR_ROLE),
+                self.bot.intents.members,
+            )
             reviewer = await _upsert_role(
                 guild, PROJECT_REVIEWER_ROLE,
                 SERVER_ROLE_COLORS[PROJECT_REVIEWER_ROLE],
                 discord.Permissions.none(),
                 preferred_id=existing_project_settings["reviewer_id"] if existing_project_settings else None,
                 members_intent=self.bot.intents.members,
+                member_snapshot=member_snapshot,
             )
             contributor = await _upsert_role(
                 guild, PROJECT_CONTRIBUTOR_ROLE,
@@ -532,6 +569,7 @@ class ServerSetup(commands.Cog):
                 discord.Permissions.none(),
                 preferred_id=existing_project_settings["contributor_id"] if existing_project_settings else None,
                 members_intent=self.bot.intents.members,
+                member_snapshot=member_snapshot,
             )
             if me.top_role <= reviewer or me.top_role <= contributor:
                 raise RuntimeError(
@@ -671,6 +709,9 @@ class ServerSetup(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             existing_level_settings = await self.bot.database.get_level_settings(guild.id)
+            member_snapshot = await _load_member_snapshot(
+                guild, tuple(tier.name for tier in LEVEL_TIERS), self.bot.intents.members
+            )
             role_ids: dict[str, int] = {}
             tier_roles: dict[str, discord.Role] = {}
             for tier in LEVEL_TIERS:
@@ -679,6 +720,7 @@ class ServerSetup(commands.Cog):
                     discord.Permissions.none(), hoist=True,
                     preferred_id=existing_level_settings[tier.setting_key] if existing_level_settings else None,
                     members_intent=self.bot.intents.members,
+                    member_snapshot=member_snapshot,
                 )
                 tier_roles[tier.setting_key] = role
                 role_ids[tier.setting_key] = role.id
