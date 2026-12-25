@@ -75,6 +75,10 @@ async def _upsert_role(
     duplicates = [item for item in matches if item.id != role.id]
 
     if duplicates:
+        if any(item.managed for item in matches):
+            raise RuntimeError(
+                f"Discord manages one of the duplicate {name!r} roles, so I cannot safely merge or delete it."
+            )
         if not members_intent:
             raise RuntimeError(
                 f"Duplicate roles named {name!r} were found. Enable Server Members Intent "
@@ -185,7 +189,11 @@ async def _upsert_text_channel(
     *,
     preferred_id: int | None = None,
 ) -> tuple[discord.TextChannel, bool]:
-    matches = [channel for channel in guild.text_channels if channel.name == name]
+    all_named_channels = [
+        item for item in guild.channels
+        if item.name == name and not isinstance(item, discord.CategoryChannel)
+    ]
+    matches = [item for item in all_named_channels if isinstance(item, discord.TextChannel)]
     channel = next((item for item in matches if item.id == preferred_id), None)
     if channel is None:
         channel = next((item for item in matches if item.category_id == category.id), None)
@@ -206,9 +214,10 @@ async def _upsert_text_channel(
             reason="Stackroom server configuration",
         )
 
-    for duplicate in matches:
+    for duplicate in all_named_channels:
         if duplicate.id != channel.id:
             await duplicate.delete(reason=f"Remove duplicate Stackroom channel: {name}")
+            log.info("Removed duplicate or wrong-type managed channel %s (%s) in guild %s", name, duplicate.id, guild.id)
     return channel, created
 
 
@@ -220,7 +229,11 @@ async def _upsert_voice_channel(
     *,
     preferred_id: int | None = None,
 ) -> tuple[discord.VoiceChannel, bool]:
-    matches = [channel for channel in guild.voice_channels if channel.name == name]
+    all_named_channels = [
+        item for item in guild.channels
+        if item.name == name and not isinstance(item, discord.CategoryChannel)
+    ]
+    matches = [item for item in all_named_channels if isinstance(item, discord.VoiceChannel)]
     channel = next((item for item in matches if item.id == preferred_id), None)
     if channel is None:
         channel = next((item for item in matches if item.category_id == category.id), None)
@@ -239,9 +252,10 @@ async def _upsert_voice_channel(
             reason="Stackroom server configuration",
         )
 
-    for duplicate in matches:
+    for duplicate in all_named_channels:
         if duplicate.id != channel.id:
             await duplicate.delete(reason=f"Remove duplicate Stackroom voice channel: {name}")
+            log.info("Removed duplicate or wrong-type managed voice channel %s (%s) in guild %s", name, duplicate.id, guild.id)
     return channel, created
 
 
