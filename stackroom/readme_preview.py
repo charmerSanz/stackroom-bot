@@ -25,7 +25,7 @@ def extract_readme_excerpt(markdown: str, limit: int = MAX_EXCERPT_LENGTH) -> st
 
     value = markdown.replace("\r\n", "\n").replace("\r", "\n")
     value = re.sub(r"<!--.*?-->", " ", value, flags=re.DOTALL)
-    value = re.sub(r"(?is)<(script|style).*?>.*?</\\1>", " ", value)
+    value = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", value)
     value = re.sub(r"(?is)<[^>]+>", " ", value)
 
     output: list[str] = []
@@ -43,28 +43,28 @@ def extract_readme_excerpt(markdown: str, limit: int = MAX_EXCERPT_LENGTH) -> st
         if line.startswith("![") or line.startswith("<img"):
             continue
 
-        line = re.sub(r"!\\[([^\\]]*)\\]\\([^)]*\\)", r"\\1", line)
-        line = re.sub(r"\\[([^\\]]+)\\]\\([^)]*\\)", r"\\1", line)
+        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
         line = re.sub(r"<https?://[^>]+>", " ", line)
-        line = re.sub(r"^#{1,6}\\s*", "", line)
-        line = re.sub(r"^>\\s?", "", line)
-        line = re.sub(r"^[-*+]\\s+", "", line)
-        line = re.sub(r"^\\d+[.)]\\s+", "", line)
+        line = re.sub(r"^#{1,6}\s*", "", line)
+        line = re.sub(r"^>\s?", "", line)
+        line = re.sub(r"^[-*+]\s+", "", line)
+        line = re.sub(r"^\d+[.)]\s+", "", line)
         line = line.replace(chr(96), "")
         line = re.sub(r"[*_~]", "", line)
         line = html.unescape(line)
-        line = re.sub(r"\\s+", " ", line).strip(" |:-\\t")
+        line = re.sub(r"\s+", " ", line).strip(" |:-\t")
 
         if not line or line.startswith("|") or line.count("|") >= 2:
             continue
-        if len(line) < 24 and re.search(r"\\b(license|build|version|status)\\b", line, re.I):
+        if len(line) < 24 and re.search(r"\b(license|build|version|status)\b", line, re.I):
             continue
 
         output.append(line)
         if len(" ".join(output)) >= limit:
             break
 
-    excerpt = re.sub(r"\\s+", " ", " ".join(output)).strip()
+    excerpt = re.sub(r"\s+", " ", " ".join(output)).strip()
     if not excerpt:
         return None
     if len(excerpt) > limit:
